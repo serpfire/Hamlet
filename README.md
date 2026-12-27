@@ -6,6 +6,8 @@ side by side on it, reviews and tests each change, and lands on your main branch
 Hamlet is named in memory of **Hamlet Batista** (died January 2021), the founder of RankSense. He championed
 automation and Python in SEO, and he was a mentor to many people in it.
 
+Sponsored by [The SEO Community](https://theseocommunity.com).
+
 It is a free side project and an early version. It runs on one Mac, for one person, and nothing about your work goes to us: there is no account and no
 server of ours. Your code does go to the companies whose models you use.
 
