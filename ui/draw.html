@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light on purpose: a frame is only see-through when its scheme is the same as its page's. -->
+    <meta name="color-scheme" content="light" />
+    <title>Draw</title>
+    <link rel="stylesheet" href="draw.css" />
+    <style>
+      html, body, #board { height: 100%; margin: 0; background: transparent; }
+      body { font: 16px/1.5 system-ui, sans-serif; }
+      #board .finish { display: flex; gap: 8px; }
+      #board .finish button { min-height: 44px; padding: 4px 16px; border: 1px solid #a9afbb; border-radius: 8px; background: #fff; color: #14161a; font: inherit; cursor: pointer; }
+      #board .finish button.main { border-color: #1f4fd8; background: #1f4fd8; color: #fff; font-weight: 600; }
+      #board .finish button:disabled { opacity: 0.6; }
+      #board .help-icon, #board .main-menu-trigger, #board .default-sidebar-trigger { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="board"></div>
+    <script type="module" src="draw.js"></script>
+  </body>
+</html>

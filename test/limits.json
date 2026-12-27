@@ -1,0 +1,12 @@
+{
+  "limitSeconds": 10,
+  "slow": {
+    "test/hold.test.ts": 11.3,
+    "test/loading.test.ts": 32.2,
+    "test/look.test.ts": 40.9,
+    "test/place.test.ts": 10.6,
+    "test/queue.test.ts": 330.5,
+    "test/review.test.ts": 27.2,
+    "test/tour.test.ts": 14.3
+  }
+}

@@ -1,0 +1,75 @@
+// Where a task and its landing stand. No page code in here, so a test can read it as it is.
+
+/** What a task shows: its landing once it is done, and why it has not started. */
+export function shown(task, state) {
+  if (task.state === "done") return task.car && task.car !== "removed" ? (task.car === "landed" ? "landed" : task.car) : "done";
+  if (task.state === "checking" && task.reviewing) return "reviewing";
+  if (task.state !== "open") return task.state;
+  const waits = state.deps.some((d) => d.task === task.id && !["done", "dropped"].includes(state.tasks.find((t) => t.id === d.needs)?.state));
+  return waits ? "blocked" : "open";
+}
+
+/** The changes on their way to land. One sent back shows what is happening to it now, and one that was dropped is not on its way. */
+export function onTheWay(state) {
+  const tasks = new Map(state.tasks.map((t) => [t.id, t]));
+  return state.cars.filter((c) => ["queued", "held", "ejected"].includes(c.state)).flatMap((c) => {
+    if (c.state !== "ejected") return [{ ...c, show: c.state }];
+    const task = tasks.get(c.task);
+    if (task?.state === "dropped") return [];
+    const now = task === undefined ? "ejected" : shown(task, state);
+    return [{ ...c, show: now === "running" ? "fixing" : now }];
+  });
+}
+
+/** How many are in line, and apart from them how many were sent back. */
+export function counted(line) {
+  const back = line.filter((c) => c.state === "ejected").length;
+  return `${line.length - back} in line${back > 0 ? `, ${back} sent back` : ""}`;
+}
+
+const UNLANDED = ["queued", "held", "ejected"], MOVING = ["running", "checking", "waiting"];
+
+/** What a swarm holds, counted once for its row, its page and what deleting it would do. Each task is in exactly one count. */
+export function tally(swarm, state) {
+  const all = state.tasks.filter((t) => t.swarm === swarm.id && t.state !== "dropped"), n = (f) => all.filter(f).length;
+  const working = n((t) => MOVING.includes(t.state)), failed = n((t) => t.state === "failed"), open = n((t) => t.state === "open");
+  const live = n((t) => t.state === "done" && t.car === "landed"), landing = n((t) => t.state === "done" && t.car === "batched"), line = n((t) => t.state === "done" && UNLANDED.includes(t.car));
+  return { all: all.length, working, failed, open, live, landing, line, other: all.length - working - failed - open - live - landing - line };
+}
+
+/** Whether nothing of a swarm is still to go live. */
+export const settledIn = (n) => n.landing + n.line === 0;
+
+/** The swarms by what can be done with them. A finished one with changes still on their way in comes before those with none. */
+export function sorted(state, words = "") {
+  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = state.swarms.filter((w) => w.hidden !== "deleted" && wanted.every((x) => `${w.goal} ${w.id}`.toLowerCase().includes(x))).map((w) => ({ ...w, n: tally(w, state) }));
+  const of = (name) => rows.filter((w) => !w.hidden && w.state === name);
+  return {
+    running: of("running").sort((a, b) => (b.n.failed > 0) - (a.n.failed > 0)), paused: of("paused"),
+    finished: of("done").sort((a, b) => settledIn(a.n) - settledIn(b.n)), dismissed: rows.filter((w) => w.hidden === "dismissed"),
+  };
+}
+
+/** Where one change stands on its way to being live: the batch it goes in, how many batches and changes go before it, and when.
+    `why` is there when it has no place yet. Null when it is not on its way. */
+export function placed(task, state) {
+  const at = state.when.legs.findIndex((l) => l.tasks.includes(task));
+  if (at >= 0) return { ...state.when.legs[at], turn: at };
+  const waits = state.when.waiting.find((w) => w.task === task);
+  return waits ? { why: waits.why, needs: waits.needs } : null;
+}
+
+/** What a batch in line is called: the one on its way, the next one, and then by its number in line. */
+export const turnName = (at, state) => {
+  const { legs } = state.when;
+  if (legs[at].batch !== null) return ["pushing", "deploying"].includes(state.batches.find((b) => b.id === legs[at].batch)?.state) ? "Going live now" : "Being tested now";
+  const n = at + (legs[0].batch === null ? 1 : 0);
+  return n <= 1 ? "Next batch" : `Batch ${n} in line`;
+};
+
+/** A swarm's changes that have a place in line: how many, and from the first one's time to the last one's. */
+export function swarmWhen(swarm, state) {
+  const legs = state.when.legs.map((l) => ({ ...l, mine: l.tasks.filter((t) => t.startsWith(`${swarm}/`)).length })).filter((l) => l.mine > 0);
+  return legs.length === 0 ? null : { count: legs.reduce((n, l) => n + l.mine, 0), early: legs[0].early, late: legs.at(-1).late, last: legs.at(-1) };
+}

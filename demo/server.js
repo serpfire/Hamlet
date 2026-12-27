@@ -1,0 +1,3 @@
+import { createServer } from "node:http"; import { readFileSync, existsSync } from "node:fs"; import { join, extname } from "node:path";
+const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript" };
+createServer((q, s) => { const p = new URL(q.url, "http://x").pathname; const f = join("public", p.endsWith("/") ? p + "index.html" : p); if (p.includes("..") || !existsSync(f)) return s.writeHead(p === "/favicon.ico" ? 204 : 404).end("not found"); s.writeHead(200, { "Content-Type": types[extname(f)] ?? "text/plain" }).end(readFileSync(f)); }).listen(Number(process.argv[2]), "127.0.0.1");

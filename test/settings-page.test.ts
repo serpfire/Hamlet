@@ -1,0 +1,107 @@
+// The Settings page over Hamlet itself, in a real browser: what the owner presses holds, what a session sends is refused, and old links work.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { chromium } from "playwright-core";
+import type { WorkerCall } from "../src/ports.ts";
+
+test("The owner pauses new work, sets how Hamlet works and takes it back on the Settings page, and a session cannot", async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "settings-")));
+  process.env.HARNESS_HOME = join(dir, "home");
+  const { start } = await import("../src/service.ts");
+  const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  mkdirSync(join(dir, "home"));
+  git(dir, "init", "--quiet", "--bare", "--initial-branch=main", "origin.git"), git(dir, "clone", "--quiet", "origin.git", "repo");
+  git(join(dir, "repo"), "commit", "--quiet", "--allow-empty", "-m", "x"), git(join(dir, "repo"), "push", "--quiet", "origin", "HEAD:main");
+  const file = join(dir, "harness.json");
+  writeFileSync(file, JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { slots: 2, providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
+  const calls: string[] = [], claude = { run: async (call: WorkerCall) => (calls.push(call.mode), { ok: true, tokens: 1, turns: 1, text: "ok" }), steer: async () => false };
+  let service = await start(file, { workers: { claude } });
+  const browser = await chromium.launch({ channel: "chrome" }), page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page.setDefaultTimeout(8000);
+  t.after(async () => (await browser.close(), await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
+  const agents = () => page.getByRole("combobox", { name: "Agents at once" });
+  const until = async (is: () => boolean) => { for (let i = 0; i < 160 && !is(); i += 1) await new Promise((r) => setTimeout(r, 50)); assert.ok(is()); };
+  const door = new URL(service.url), send = async (tool: string, args: object, from?: string) => { const r = await fetch(`${door.origin}/api/do`, { method: "POST", headers: { "x-harness": "1", "content-type": "application/json", cookie: `harness=${door.searchParams.get("key")}`, ...(from ? {} : { "sec-fetch-site": "same-origin" }) }, body: JSON.stringify({ from, tool, args }) }); return [r.status, ((await r.json()) as any).error ?? ""]; };
+
+  // The old link opens the logins, and the page has one entry in the row above. It is short: all but four things are under one fold.
+  await page.goto(service.url), await page.goto(`${door.origin}/#plans`);
+  await page.getByRole("heading", { name: "Logins" }).waitFor();
+  assert.deepEqual([await page.locator(".top nav a").allInnerTexts(), await page.locator(".top nav [aria-current]").innerText()], [["Today", "Work", "Swarms", "Land queue", "Agents", "Numbers", "Progress", "Memory", "Settings"], "Settings"]);
+  // What Hamlet may do stands there only where Hamlet has the tool for it.
+  assert.deepEqual((await page.locator(".settings h2:visible").allInnerTexts()).filter((h) => h !== "What Hamlet may do by itself"), ["New work starts by itself", "Logins", "Last changes"]);
+  assert.deepEqual([await page.getByRole("button", { name: "Add a Claude plan" }).count(), await page.locator(".settings details").count(), await agents().isVisible()], [0, 1, false]);
+
+  for (const [tool, args] of [["set_setting", { setting: "agents", value: "1" }], ["undo_setting", { change: 1 }], ["focus_first", { state: "off" }], ["helper", { switch: "off" }], ["stop_plan", { provider: "claude" }], ["switch_power", { power: "undo-live", state: "off" }]] as const) assert.deepEqual(await send(tool, args, "session"), [400, "only the owner changes a setting, on the Settings page"], tool);
+  assert.deepEqual(await send("focus_first", {}, "session"), [200, ""], "reading one is no change");
+  assert.deepEqual([await send("pause_queue", { why: "x" }, "session"), await send("resume_queue", {}, "session")], [[200, ""], [200, ""]], "a session can still stop landing");
+
+  for (const extra of [{ from: "session", said: "pause it all", message: "https://claude.ai/x/1234" }, {}]) {
+    const r = await fetch(`${door.origin}/api/do`, { method: "POST", headers: { "x-harness": "1", "content-type": "application/json", cookie: `harness=${door.searchParams.get("key")}` }, body: JSON.stringify({ tool: "set_setting", args: { setting: "new-work", value: "off" }, ...extra }) });
+    assert.deepEqual([r.status, ((await r.json()) as any).error], [400, "only the owner changes a setting, on the Settings page"]);
+  }
+  await page.getByRole("button", { name: "Pause all new work" }).click();
+  await page.getByRole("heading", { name: "All new work is paused" }).waitFor();
+  service.engine.createSwarm("s", "g", [{ key: "a", title: "a", brief: "b", deps: [], files: ["a"], checks: ["node --version"] }]);
+  assert.equal((await send("take_pull", { number: "7" }))[0], 400);
+  await page.goto(`${door.origin}/#today`);
+  await page.getByText("You paused all new work.").waitFor();
+  assert.deepEqual([service.engine.store.one("select state from tasks")!.state, calls], ["open", []]);
+
+  // The chat goes on meanwhile, and the pause outlasts a restart.
+  service.engine.store.tx(() => service.engine.toLead({ by: "harness", text: "hello" })), service.engine.store.event("x", "x");
+  await until(() => calls.length === 1);
+  assert.deepEqual(calls, ["orchestrate"]);
+  await service.stop();
+  service = await start(file, { workers: { claude }, port: Number(door.port) });
+  await page.goto(`${door.origin}/#today`), await page.goto(`${door.origin}/#settings`);
+  await page.getByRole("heading", { name: "All new work is paused" }).waitFor();
+  await page.getByRole("button", { name: "Start new work again" }).click();
+  await until(() => calls.includes("build"));
+
+  // The last change of a setting goes back with one press, which is a change too.
+  await page.getByText("More", { exact: true }).click();
+  await agents().selectOption("1");
+  await page.getByRole("button", { name: "Undo: Agents at once" }).click();
+  await page.getByText("Agents at once: 1 to 2").waitFor();
+  assert.deepEqual([service.engine.rules.slots, await agents().inputValue(), await page.getByRole("button", { name: "Undo: Agents at once" }).count()], [2, "2", 1]);
+  await page.getByRole("group", { name: "Work in your areas goes first" }).getByRole("button", { name: "Off" }).click();
+  await page.getByText("Work in your areas goes first: on to off").waitFor();
+  assert.equal(await page.locator(".settings h3").filter({ hasText: /: \w+ to \w+$/ }).count(), 3, "only the last few stand there");
+  await page.getByRole("button", { name: "Show all 5" }).click();
+  await page.getByText("New work: on to off").waitFor();
+
+  // An answer that comes late does not take the place of a newer one, and the keyboard keeps its place.
+  let first = true;
+  await page.route("**/api/settings", async (r) => { const got = await r.fetch(); if (first) (first = false, await new Promise((ok) => setTimeout(ok, 1200))); await r.fulfill({ response: got }).catch(() => {}); });
+  service.engine.store.event("x", "x");
+  await until(() => !first);
+  await agents().focus(), await agents().selectOption("9");
+  const at: string[] = [];
+  for (let i = 0; i < 15; i += 1) (at.push(await agents().inputValue()), await page.waitForTimeout(100));
+  assert.deepEqual([...new Set(at)], ["9"], "the old number does not come back while it is saved");
+  assert.deepEqual([await agents().inputValue(), await page.evaluate(() => document.activeElement?.id)], ["9", "set-agents"]);
+  await page.unroute("**/api/settings");
+
+  // What Hamlet may do is there once it has the tool for it, here by a stand-in, and sends what that tool takes.
+  await page.route("**/api/settings", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...(await got.json()), powers: [{ power: "undo-live", label: "Undo a live change", on: true }] } }); });
+  // A power that was switched stands among the changes, and its undo is a press on its own switch.
+  service.engine.store.set("power.off.undo-live", "owner"), service.engine.store.event("power.switched", "undo-live", { was: "on", now: "off", by: "owner" });
+  await page.getByText("Undo a live change: on to off").waitFor();
+  let sent: any = null;
+  await page.route("**/api/do", async (r) => ((sent = r.request().postDataJSON()), await r.fulfill({ json: { result: null } })));
+  service.engine.store.set("set.agents", "lots"), service.engine.store.event("x", "x");
+  await page.getByRole("group", { name: "Undo a live change" }).getByRole("button", { name: "Off" }).click();
+  await until(() => sent !== null);
+  assert.deepEqual(sent, { tool: "switch_power", args: { power: "undo-live", state: "off" } });
+  sent = null;
+  await page.getByRole("button", { name: "Undo: Undo a live change" }).click();
+  await until(() => sent !== null);
+  assert.deepEqual(sent, { tool: "switch_power", args: { power: "undo-live", state: "on" } });
+  await page.getByText("Agents at once: the stored value “lots” is not used").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing hangs over the edge of a phone");
+});

@@ -1,0 +1,1 @@
+fence-taken-down	BLOCK	-	:(glob)src/**	(allowUnsandboxedCommands: true|failIfUnavailable: false|dangerously-skip-permissions|bypassPermissions)	Agents always run inside the fence. Taking it down is the owner's to decide.

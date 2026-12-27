@@ -1,0 +1,12 @@
+{
+  "name": "demo",
+  "repo": "repo",
+  "work": "work",
+  "allowChecks": ["node --check"],
+  "quickChecks": ["node --check server.js"],
+  "models": { "claude": "sonnet" },
+  "reviewers": [{ "name": "general", "provider": "claude", "model": "sonnet", "focus": "Look for wrong or missing behaviour.", "paths": ["**"] }],
+  "preview": { "run": "node server.js PORT", "paths": ["public/**"] },
+  "room": { "loadPerCore": 4 },
+  "rules": { "slots": 4, "routes": { "codex": "codex" } }
+}

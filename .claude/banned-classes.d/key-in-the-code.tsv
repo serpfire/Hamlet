@@ -1,0 +1,1 @@
+key-in-the-code	BLOCK	-	* :!test/**	(sk-ant-[A-Za-z0-9_-]{16,}|gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}|sk_live_[A-Za-z0-9]{10,}|BEGIN [A-Z ]*PRIVATE KEY)	A key or token never goes in the code. Read it from the keychain or the folder ~/.harness.

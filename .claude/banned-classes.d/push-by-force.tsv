@@ -1,0 +1,1 @@
+push-by-force	BLOCK	-	:(glob)src/**	"(--force|-f|--force-with-lease)", *"?(origin|refs|HEAD)|push (--force|-f )	Main is landed on and never pushed by force: see Repo.push.
