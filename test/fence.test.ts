@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Bench } from "../src/bench.ts";
 import { guarded } from "../src/exec.ts";
-import type { Project } from "../src/project.ts";
+import { readProject, type Project } from "../src/project.ts";
 import { Repo } from "../src/repo.ts";
 
 const temp = (t: TestContext): string => {
@@ -17,12 +17,12 @@ const temp = (t: TestContext): string => {
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 const never = new AbortController().signal;
 
-async function rig(t: TestContext, setup: string[] = []) {
+async function rig(t: TestContext, setup: string[] = [], writes: string[] = []) {
   const dir = temp(t), repo = join(dir, "repo");
   git(dir, "init", "-q", "--bare", "-b", "main", "origin.git"), git(dir, "clone", "-q", "origin.git", "repo");
   writeFileSync(join(repo, "a.txt"), "one");
   git(repo, "add", "a.txt"), git(repo, "commit", "-qm", "x"), git(repo, "push", "-q", "origin", "HEAD:main");
-  const project = { repo, work: join(dir, "work"), remote: "origin", main: "main", setup, room: {} } as unknown as Project, it = new Repo(project);
+  const project = { repo, work: join(dir, "work"), remote: "origin", main: "main", setup, setupWrites: writes, room: {} } as unknown as Project, it = new Repo(project);
   return { dir, repo, it, bench: new Bench(it), path: (await it.open("s/a", [])).path };
 }
 
@@ -79,4 +79,19 @@ test("what is open can hold a part that stays shut", (t) => {
   mkdirSync(shut);
   const write = (at: string): number | null => { const [c, a] = guarded("/usr/bin/touch", [at], dir, false, [], [shut]); return spawnSync(c, a).status; };
   assert.deepEqual([write(join(dir, "a")), write(join(shut, "a"))], [0, 1]);
+});
+
+test("a setup writes in a shared folder only when the project's settings name it", async (t) => {
+  // In the home folder, since temp folders are always open.
+  const shared = mkdtempSync(join(process.env.HOME!, ".fence-test-")), made = join(shared, "set");
+  t.after(() => rmSync(shared, { recursive: true, force: true }));
+  for (const [writes, there] of [[[], false], [[shared], true]] as const) {
+    const { bench, path } = await rig(t, ["node setup.mjs"], [...writes]);
+    writeFileSync(join(path, "setup.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(made)}, "x");`);
+    assert.equal((await bench.setUp(path, never)) === null, there);
+    assert.equal(existsSync(made), there);
+  }
+  const settings = join(temp(t), "harness.json"), read = (setupWrites: unknown) => (writeFileSync(settings, JSON.stringify({ name: "t", repo: "r", work: "w", setupWrites })), readProject(settings));
+  for (const bad of [["/"], ["/Users/me"], ["packages"], ["/Users/me/a/../.."], "x"]) assert.throws(() => read(bad), /setupWrites/, JSON.stringify(bad));
+  assert.deepEqual(read(["/Users/me/packages"]).setupWrites, ["/Users/me/packages"]);
 });

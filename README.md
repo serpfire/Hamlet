@@ -14,7 +14,7 @@ server of ours. Your code does go to the companies whose models you use.
 - **No agent has finished a real task in this version.** It is made from a private version that its author uses every day, but this copy has been
   tried only up to the first request.
 - Paying by API key, and assigning and closing GitHub issues, are tested only with stand-ins for the real services.
-- Three of the 679 tests, all in `test/github-relay.test.ts`, failed on the Mac it was made on. They cover `githubAccount`, a setting that is off.
+- Three of the 680 tests, all in `test/github-relay.test.ts`, failed on the Mac it was made on. They cover `githubAccount`, a setting that is off.
 
 Try it on the practice project first, and then on a repository you can afford to repair.
 
@@ -22,34 +22,55 @@ Try it on the practice project first, and then on a repository you can afford to
 
 - **Plans** a goal as a graph of small tasks, and starts what can go in parallel.
 - **Keeps agents apart.** Each task has its own Git worktree, and agents' commands run inside the macOS sandbox.
-- **Reviews and tests** every change. A finding that blocks a change needs proof.
+- **Reviews and tests** every change. A serious finding goes back to the agent that built it, unless its own proof shows it to be wrong. One that
+  is still open after the fix stops the change until it is settled.
 - **Lands in batches.** The land queue tests changes together, finds the one that breaks a batch and takes only that one out.
 - **Shows you the work.** Look at a screen while it is being built, comment on it or draw on it.
 - **Works from GitHub Issues.** Pick an issue, and it is closed when its change has landed.
 
+## How it works
+
+```mermaid
+flowchart TD
+    ask["You ask for something in the chat"] --> plan["Hamlet plans it as small tasks"]
+    plan --> agents["Agents build side by side, each in its own copy of the code"]
+    agents --> check{"Checks and review"}
+    check -- "fails: back to its agent" --> agents
+    check -- "passes" --> queue{"Land queue tests the changes together"}
+    queue -- "one breaks the rest: only that one goes back" --> agents
+    queue -- "all pass" --> main["Your main branch"]
+    main --> live["Deploy, if you set one up"]
+```
+
+1. **You ask.** Hamlet reads your code and splits the work into small tasks. Add "show me the plan first" to read the plan before anything runs.
+2. **Agents build.** Each has its own copy of the code, so they work side by side without getting in each other's way.
+3. **Each change is checked.** Your tests run and other agents review it. What fails goes back to the agent that built it.
+4. **The queue lands it.** Changes that passed are tested together. When one breaks the rest, only that one is taken out.
+5. **It is on your main branch,** and goes live if you set up a deploy. If the deploy's own check fails, it is undone.
+
 ## Before you start
 
 - A Mac with [Node 24](https://nodejs.org) or later and Git 2.45 or later
-- [Claude Code](https://code.claude.com/docs/en/setup), and an [Anthropic API key](https://platform.claude.com/settings/keys)
+- [Claude Code](https://code.claude.com/docs/en/setup), signed in with your own Claude plan or paid for by an API key
 - Codex, if you want it too
 - The [GitHub CLI](https://cli.github.com), signed in, if you want issues and pull requests
 
 ## Try it
 
-Put your Anthropic API key in the keychain. This line asks for it, so the key stays out of your shell's history:
+If you have not used Claude Code on this Mac, sign in to it once, in a terminal:
 
 ```sh
-security add-generic-password -U -s hamlet-anthropic-api-key -a "$USER" -w
+claude auth login
 ```
 
-Then start it:
+Then start Hamlet:
 
 ```sh
 ./start.sh
 ```
 
 This opens Hamlet on a small practice project in `~/Hamlet/practice`. Ask for something in the chat, such as "make the heading green".
-Every request is charged to your key, practice too, so set a spending limit in the Anthropic Console first.
+Practice counts against your plan's limits too.
 
 ## Use it on your project
 
@@ -65,8 +86,17 @@ This makes `~/Hamlet/<name>` with a clone of its own and a first `harness.json`.
 Hamlet starts the `claude` and `codex` commands you installed, as they are. It has no sign-in of its own and does not switch between
 accounts. Your use of each model is under your own agreement with its provider.
 
-- **Claude** is paid for with the API key in your keychain. When the key is missing, Claude's work stops and says so. Do not count on a
-  Claude plan instead: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) ask developers of tools to use API keys.
+- **Claude** uses the sign-in Claude Code already has on this Mac, so your own plan. You sign in with Anthropic yourself: Hamlet never sees it.
+- **Claude by API key** is the other way. Put `"apiKeys": ["claude"]` in `harness.json` and the key in the keychain, with the line below,
+  which asks for it so that it stays out of your shell's history. Hamlet then never uses your plan: with no key, Claude's work stops and says so.
+
+  ```sh
+  security add-generic-password -U -s hamlet-anthropic-api-key -a "$USER" -w
+  ```
+
+- **Whether a plan is allowed is not fully settled.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to the
+  unmodified Claude Code with your own plan, which is what Hamlet starts. The same page tells developers of tools to use API keys, and
+  says that plans are meant for ordinary, individual use. Hamlet has no word from Anthropic on this. Use a key if that worries you, or for heavy use.
 - **Codex** uses the sign-in of its own command. For an API key, run `printenv OPENAI_API_KEY | codex login --with-api-key`.
 - **OpenRouter** is optional. With a key in the keychain as `hamlet-openrouter-api-key`, a model there is shown the output of failed tests, to
   tell a flaky one from a real one. Without that key nothing is sent.

@@ -1,6 +1,6 @@
 // How Claude and Codex are signed in to on this Mac, and how much of a plan is left. Hamlet uses the sign-in that each command already
-// has. It never signs anyone in, reads or keeps a sign-in, or changes from one account to another. Claude is paid
-// for by an API key from the keychain, unless `apiKeys` in harness.json leaves it out.
+// has. It never signs anyone in, reads or keeps a sign-in, or changes from one account to another. Claude can also be
+// paid for by an API key from the keychain: `apiKeys` in harness.json turns that on.
 import { execFileSync, spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";

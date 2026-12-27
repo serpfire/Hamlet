@@ -48,7 +48,9 @@ export class Repo {
     if (dirname(cwd) !== this.trees) return null;
     const common = realpathSync(join(this.project.repo, ".git")), all = join(common, "worktrees"), whole = (p: string): string => (existsSync(dirname(p)) ? join(realpathSync(dirname(p)), basename(p)) : p);
     const mine = whole(join(cwd, ".git"));
-    const name = (existsSync(all) ? readdirSync(all) : []).find((n) => existsSync(join(all, n, "gitdir")) && whole(readFileSync(join(all, n, "gitdir"), "utf8").trim()) === mine);
+    const holds = (n: string): boolean => existsSync(join(all, n, "gitdir")) && whole(readFileSync(join(all, n, "gitdir"), "utf8").trim()) === mine;
+    // Git names it as the worktree is named, with a number behind it when that is taken, so there is seldom a need to read hundreds.
+    const name = holds(basename(cwd)) ? basename(cwd) : (existsSync(all) ? readdirSync(all) : []).find(holds);
     if (name === undefined) throw new GitError(`${basename(cwd)} is not a worktree of this repo any more`);
     return { dir: join(all, name), common };
   }

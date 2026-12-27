@@ -33,6 +33,8 @@ export type Project = Readonly<{
   name: string; repo: string; work: string; remote: string; main: string;
   /** Run once in a fresh worktree, before its first check. */
   setup: readonly string[];
+  /** Folders outside the worktree that `setup` may write in, such as a shared set of packages. Its own worktree and the package managers' caches it always may. */
+  setupWrites: readonly string[];
   /** Checks a batch must pass, besides its tasks' own: each on every batch, or only on one that changes its `paths`.
       A `slow` one runs before a normal batch lands and straight after a small one does. */
   landChecks: readonly LandCheck[];
@@ -168,7 +170,7 @@ const wholes = (of: any, names: readonly string[]): boolean => names.every((n) =
 const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
   && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites].every((x) => x === undefined || typeof x === "boolean") && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
 
-const DEFAULTS = { liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: ["claude"], room: {}, far: [], batch: 6, rules: {} };
+const DEFAULTS = { liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
 
 export function readProject(file: string): Project {
   const at = resolve(file, "..");
@@ -179,8 +181,9 @@ export function readProject(file: string): Project {
   const problems = [
     ...Object.keys(raw).filter((k) => !known.includes(k)).map((k) => `${k} is not a setting`),
     ...["name", "repo", "work"].filter((k) => typeof raw[k] !== "string" || raw[k] === "").map((k) => `${k} is missing`),
-    ...["setup", "landChecks", "generated", "early", "buildChecks", "quickChecks", "allowChecks", "reruns", "reviewers", "apiKeys", "deploys", "sources", "takes", "far", "tests", "lookups", "decided"].filter((k) => !Array.isArray(all[k])).map((k) => `${k} is not a list`),
+    ...["setup", "setupWrites", "landChecks", "generated", "early", "buildChecks", "quickChecks", "allowChecks", "reruns", "reviewers", "apiKeys", "deploys", "sources", "takes", "far", "tests", "lookups", "decided"].filter((k) => !Array.isArray(all[k])).map((k) => `${k} is not a list`),
     ...(Array.isArray(all.reviewers) ? all.reviewers : []).flatMap((r: any, i: number) => ["name", "provider", "focus"].filter((k) => typeof r?.[k] !== "string").map((k) => `reviewers[${i}].${k} is missing`).concat(Array.isArray(r?.paths) ? [] : [`reviewers[${i}].paths is not a list`])),
+    ...(Array.isArray(all.setupWrites) ? all.setupWrites : []).filter((p: unknown) => typeof p !== "string" || !/^\/[^/]+\/[^/]+\/./.test(p) || p.split("/").includes("..")).map((p: unknown) => `setupWrites: ${JSON.stringify(p)} is not a folder by its full path, or is too wide`),
     ...(Array.isArray(all.sources) ? all.sources : []).filter((s: any) => !["issue", "bead", "pull"].includes(s)).map((s: any) => `sources: ${JSON.stringify(s)} is not one; use "issue" or "pull"`),
     ...(all.track === null || (all.sources.includes?.(all.track?.source) && all.track.source !== "pull" && typeof all.track.how === "string" && Object.keys(all.track.owners ?? {}).length > 0) ? [] : ["track needs a source that is in sources and can be added to, how an item is written, and its owners"]),
     ...(Array.isArray(all.takes) ? all.takes : []).filter((t: any) => ![t?.commit, t?.from ?? t?.commit].every((c) => /^[0-9a-f]{40}$/.test(c)) || typeof t.said !== "string" || t.said.trim() === "").map((t: any) => `takes: ${JSON.stringify(t)} needs a commit's full id, and what the owner said`),

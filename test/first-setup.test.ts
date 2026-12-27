@@ -13,7 +13,7 @@ test("the first settings name only what the project has, and Hamlet takes them a
   assert.deepEqual([read({ codex: false, github: false }).landChecks, read({ codex: false, github: false }).sources], [[], []]);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run", lint: "eslint ." } }));
   writeFileSync(join(dir, "package-lock.json"), "{}");
-  assert.deepEqual(read({ codex: true, github: true }).apiKeys, ["claude"], "Claude is paid for by key unless someone says otherwise");
+  assert.deepEqual(read({ codex: true, github: true }).apiKeys, [], "Claude uses its own sign-in unless someone asks for a key");
   const full = read({ codex: true, github: true }, "trunk");
   assert.deepEqual([full.landChecks.map((c) => c.run), full.setup, full.main, full.sources], [["npm run lint", "npm test"], ["npm ci"], "trunk", ["issue", "pull"]]);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));

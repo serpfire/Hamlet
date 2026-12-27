@@ -73,7 +73,7 @@ export class Bench {
     for (const command of this.repo.project.setup) {
       const [program, ...args] = commandWords(command);
       const temp = scratch();
-      const ran = await run(...guarded(program, args, path, true, CACHES), { cwd: path, signal, env: cleanEnv({ TMPDIR: temp.path, HUSKY: "0", npm_config_userconfig: "/dev/null" }), about: { what: `Setting up: ${command}`, ref: basename(path) } }).finally(() => temp.drop());
+      const ran = await run(...guarded(program, args, path, true, [...CACHES, ...this.repo.project.setupWrites]), { cwd: path, signal, env: cleanEnv({ TMPDIR: temp.path, HUSKY: "0", npm_config_userconfig: "/dev/null" }), about: { what: `Setting up: ${command}`, ref: basename(path) } }).finally(() => temp.drop());
       if (ran.code !== 0) return `setup "${command}" failed: ${ran.out.slice(-2000)}`;
     }
     writeFileSync(mark, "");
