@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
 import { Engine } from "../src/engine.ts";
 import { Files } from "../src/files.ts";
 import { Looks } from "../src/look.ts";
@@ -12,6 +11,7 @@ import { Previews } from "../src/preview.ts";
 import { readProject } from "../src/project.ts";
 import { Repo } from "../src/repo.ts";
 import { Store } from "../src/store.ts";
+import { chrome } from "./chrome.ts";
 
 const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const CLEAR = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYGBgAAAABQABh6FO1AAAAABJRU5ErkJggg==", "base64");
@@ -48,8 +48,7 @@ test("a drawing's picture shows the page as the person had it, and never one tha
   const project = readProject(join(dir, "harness.json"));
   const engine = new Engine(new Store(":memory:", () => 0), project.rules), repo = new Repo(project), looks = new Looks(engine, repo);
   engine.createSwarm("s", "g", [{ key: "a", title: "A", brief: "b", deps: [], files: ["a"], checks: ["true"] }]);
-  const browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await looks.close(), rmSync(dir, { recursive: true, force: true })));
+  const browser = await chrome(t, async () => (await looks.close(), rmSync(dir, { recursive: true, force: true })));
   const { path } = await repo.open("s/a", []);
   const theirs = await (await browser.newContext({ viewport: { width: 900, height: 700 } })).newPage();
   await theirs.goto(`http://127.0.0.1:${await looks.address("s/a")}/`);

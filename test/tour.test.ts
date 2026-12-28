@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
 import { Engine, RULES } from "../src/engine.ts";
 import type { Files } from "../src/files.ts";
 import type { Looks } from "../src/look.ts";
 import { Previews } from "../src/preview.ts";
 import { Store } from "../src/store.ts";
 import { answered, dismiss, settled, tourOf } from "../src/tour.ts";
+import { chrome } from "./chrome.ts";
 
 const PAGE = `<!doctype html><html lang="en"><title>t</title><body style="margin:0;font:16px sans-serif"><h1>Orders</h1><div style="height:1500px"></div><button><span>Send or export</span></button><div style="height:900px"></div></body></html>`;
 
@@ -18,8 +18,7 @@ test("each question is asked beside the thing it is about, and only an answer th
   engine.createSwarm("s", "g", [{ key: "a", title: "The orders page", brief: "b", deps: [], files: ["a"], checks: ["true"] }]);
   const looks = { address: async () => (dev.address() as { port: number }).port, front: async () => undefined, missing: async (_: string, things: { on: string }[]) => things.flatMap((x, i) => (x.on === "Nowhere" ? [i] : [])) } as unknown as Looks;
   const previews = new Previews(engine, looks, {} as Files, () => true, (task, words) => void engine.send("owner", task, "note", words));
-  const browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await previews.close(), dev.close()));
+  const browser = await chrome(t, async () => (await previews.close(), dev.close()));
 
   const about = "The orders page, with one button for sending.", menu = { path: "/a?x=1", on: "Send or export", ask: "Is one button enough here?", answers: ["One button", "Two buttons"] }, title = { path: "/b", on: "h1", ask: "Is the title clear?" };
   await assert.rejects(previews.ask("s/a", about, [{ ...menu, on: "Nowhere" }]), /question 1: nothing in sight on \/a\?x=1 is "Nowhere"/);
@@ -77,8 +76,7 @@ test("a question is always asked, also when the app drops a default from its add
   engine.createSwarm("s", "g", [{ key: "a", title: "The orders page", brief: "b", deps: [], files: ["a"], checks: ["true"] }]);
   const looks = { address: async () => (dev.address() as { port: number }).port, front: async () => undefined, missing: async () => [] } as unknown as Looks;
   const previews = new Previews(engine, looks, {} as Files, () => true, (task, words) => void engine.send("owner", task, "note", words));
-  const browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await previews.close(), dev.close()));
+  const browser = await chrome(t, async () => (await previews.close(), dev.close()));
   const path = "/a?site=1&range=week", one = { path, on: "h1", ask: "Is the title clear?" }, two = { path, on: "Send or export", ask: "Is one button enough here?" };
   await previews.ask("s/a", "The orders page.", [one, two]);
   const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage(), base = `http://127.0.0.1:${await previews.port("s/a")}`;
@@ -111,8 +109,7 @@ test("the question panel is shown whole at every size, and closes by its button,
   engine.createSwarm("s", "g", [{ key: "a", title: "The orders page", brief: "b", deps: [], files: ["a"], checks: ["true"] }]);
   const looks = { address: async () => (dev.address() as { port: number }).port, front: async () => undefined, missing: async () => [] } as unknown as Looks;
   const previews = new Previews(engine, looks, {} as Files, () => true, (task, words) => void engine.send("owner", task, "note", words));
-  const browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await previews.close(), dev.close()));
+  const browser = await chrome(t, async () => (await previews.close(), dev.close()));
   // As long as the longest that agents have asked so far.
   const ask = `${"Does this heading say what the page is for ".repeat(4).trim()}?`, answers = ["It says it as it is now", "Make it shorter and plainer", "Say which orders these are", "Leave the heading out"];
   await previews.ask("s/a", "This is the page with every order on it. ".repeat(7).trim(), [{ path: "/a", on: "h1", ask, answers }, { path: "/a", on: "h1", ask: "Is it clear?" }]);

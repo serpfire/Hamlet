@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
+import { chrome } from "./chrome.ts";
 
 test("a line on Numbers opens its chart, which stays whole while another span loads and reads one at a time", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "series-")));
@@ -19,9 +19,8 @@ test("a line on Numbers opens its chart, which stays whole while another span lo
   const file = join(dir, "harness.json");
   writeFileSync(file, JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { slots: 2, providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
   const service = await start(file, { workers: { claude: { run: async () => ({ ok: true, tokens: 1, turns: 1, text: "ok" }), steer: async () => false } } });
-  const browser = await chromium.launch({ channel: "chrome" }), page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const browser = await chrome(t, async () => (await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))), page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.setDefaultTimeout(8000);
-  t.after(async () => (await browser.close(), await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
   const { store } = service.engine, now = Date.now();
   for (let day = 0; day < 20; day += 1) store.run("insert into effects (key, kind, ref, data, state, queued, began, ended, outcome) values (?, 'check', 'x', '{}', 'done', ?, ?, ?, 'ok')", `c${day}`, now - day * 86_400_000 - 5000, now - day * 86_400_000 - 4000, now - day * 86_400_000 - 1000);
   const thrown: string[] = [];

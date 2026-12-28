@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
 import type { WorkerCall } from "../src/ports.ts";
+import { chrome } from "./chrome.ts";
 
 test("The owner pauses new work, sets how Hamlet works and takes it back on the Settings page, and a session cannot", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "settings-")));
@@ -20,9 +20,8 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   writeFileSync(file, JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { slots: 2, providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
   const calls: string[] = [], claude = { run: async (call: WorkerCall) => (calls.push(call.mode), { ok: true, tokens: 1, turns: 1, text: "ok" }), steer: async () => false };
   let service = await start(file, { workers: { claude } });
-  const browser = await chromium.launch({ channel: "chrome" }), page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+  const browser = await chrome(t, async () => (await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 }))), page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
   page.setDefaultTimeout(8000);
-  t.after(async () => (await browser.close(), await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
   const agents = () => page.getByRole("combobox", { name: "Agents at once" });
   const until = async (is: () => boolean) => { for (let i = 0; i < 160 && !is(); i += 1) await new Promise((r) => setTimeout(r, 50)); assert.ok(is()); };
   const door = new URL(service.url), send = async (tool: string, args: object, from?: string) => { const r = await fetch(`${door.origin}/api/do`, { method: "POST", headers: { "x-harness": "1", "content-type": "application/json", cookie: `harness=${door.searchParams.get("key")}`, ...(from ? {} : { "sec-fetch-site": "same-origin" }) }, body: JSON.stringify({ from, tool, args }) }); return [r.status, ((await r.json()) as any).error ?? ""]; };

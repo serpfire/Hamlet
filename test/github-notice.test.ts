@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
+import { chrome } from "./chrome.ts";
 
 test("the start page says that agents cannot use GitHub, and why, only while it is so", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "notice-")));
@@ -17,8 +17,7 @@ test("the start page says that agents cannot use GitHub, and why, only while it 
   git(join(dir, "repo"), "commit", "--quiet", "--allow-empty", "-m", "x"), git(join(dir, "repo"), "push", "--quiet", "origin", "HEAD:main");
   const settings = join(dir, "harness.json");
   writeFileSync(settings, JSON.stringify({ name: "t", repo: "repo", work: "work", githubAccount: true, landChecks: [], deploys: [], allowChecks: ["node --version"] }));
-  const claude = { run: async () => ({ ok: true, tokens: 1, turns: 1, text: "" }), steer: async () => false }, browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
+  const claude = { run: async () => ({ ok: true, tokens: 1, turns: 1, text: "" }), steer: async () => false }, browser = await chrome(t, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const seen = async (signIn: () => string): Promise<string> => {
     const service = await start(settings, { workers: { claude }, signIn }), page = await browser.newPage();
     try {

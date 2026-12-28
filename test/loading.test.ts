@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer, type RequestListener } from "node:http";
 import { test, type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { Engine, RULES } from "../src/engine.ts";
 import type { Files } from "../src/files.ts";
 import type { Looks } from "../src/look.ts";
 import { Previews } from "../src/preview.ts";
 import { Store } from "../src/store.ts";
+import { chrome } from "./chrome.ts";
 
 /** A preview of `answer` in a real browser. `address` stands for the start of the dev server. */
 async function opened(t: TestContext, answer: RequestListener, address: (port: number) => Promise<number> = async (p) => p) {
@@ -15,8 +16,7 @@ async function opened(t: TestContext, answer: RequestListener, address: (port: n
   const engine = new Engine(new Store(":memory:", () => 0), RULES);
   engine.createSwarm("s", "g", ["a", "b"].map((key) => ({ key, title: key, brief: "b", deps: [], files: [key], checks: ["true"] })));
   const looks = { address: () => address((dev.address() as { port: number }).port), front: async () => undefined } as unknown as Looks;
-  const previews = new Previews(engine, looks, {} as Files, () => true, () => {}), browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await previews.close(), dev.closeAllConnections(), dev.close()));
+  const previews = new Previews(engine, looks, {} as Files, () => true, () => {}), browser = await chrome(t, async () => (await previews.close(), dev.closeAllConnections(), dev.close()));
   const page = await browser.newPage(), notes = () => engine.store.all("select type, data from events where type in ('preview.drew', 'preview.blank') order by seq").map((e) => ({ type: e.type, ...JSON.parse(e.data) }));
   return { page, notes, base: `http://127.0.0.1:${await previews.port("s/a")}` };
 }

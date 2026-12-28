@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium } from "playwright-core";
+import { chrome } from "./chrome.ts";
 
 const read = (name: string): string => readFileSync(join(import.meta.dirname, "..", "ui", name), "utf8");
 /** What stands on what, and how much it has to differ: 4.5 for words, 3 for a mark or a line. */
@@ -19,8 +19,7 @@ const PAIRS: readonly (readonly [number, readonly string[], readonly string[]])[
 ];
 
 test("every theme keeps its words readable", async (t) => {
-  const browser = await chromium.launch({ channel: "chrome" }), page = await browser.newPage();
-  t.after(() => browser.close());
+  const browser = await chrome(t), page = await browser.newPage();
   await page.setContent(`<style>${read("style.css").replaceAll(/@font-face \{[^}]*\}/g, "")}</style><style>${read("themes.css")}</style><i id="probe"></i>`);
   const names = [...read("themes.css").matchAll(/^:root\[data-theme="([\w-]+)"\] \{/gm)].map(([, n]) => n);
   assert.ok(names.length >= 3);

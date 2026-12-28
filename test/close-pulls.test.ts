@@ -4,7 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
+import { chrome } from "./chrome.ts";
 
 const ROOT = join(import.meta.dirname, ".."), LIBS = join(ROOT, "node_modules");
 const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><body><main id="app"></main><script type="module">
@@ -40,8 +41,7 @@ async function work(t: TestContext, width: number, answer: (number: string) => {
     response.writeHead(200, { "Content-Type": url.pathname.endsWith(".css") ? "text/css" : "text/javascript" }).end(readFileSync(file));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await chromium.launch({ channel: "chrome" }), page = await (await browser.newContext({ viewport: { width, height: 800 } })).newPage();
-  t.after(async () => (await browser.close(), waits.forEach((go) => go()), server.closeAllConnections(), server.close()));
+  const browser = await chrome(t, () => (waits.forEach((go) => go()), server.closeAllConnections(), server.close())), page = await (await browser.newContext({ viewport: { width, height: 800 } })).newPage();
   page.setDefaultTimeout(4000);
   // Before the page is there, or its own timers would not follow it.
   await page.clock.install();

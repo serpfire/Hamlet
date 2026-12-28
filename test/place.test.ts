@@ -4,12 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { Engine, RULES } from "../src/engine.ts";
 import type { Files } from "../src/files.ts";
 import type { Looks } from "../src/look.ts";
 import { Previews } from "../src/preview.ts";
 import { Store } from "../src/store.ts";
+import { chrome } from "./chrome.ts";
 
 const ROOT = join(import.meta.dirname, ".."), LIBS = join(ROOT, "node_modules");
 const HAMLET = `<!doctype html><html lang="en"><link rel="stylesheet" href="/style.css"><style>body{margin:0;height:3000px}p{position:fixed;margin:0;width:max-content}</style><body><div id="app"></div>
@@ -40,8 +41,7 @@ const apart = (a: Box, b: Box): boolean => a.x >= b.x + b.width || b.x >= a.x + 
 const within = (b: Box, w: number, h: number, what: string): void => assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h, `${what}: ${JSON.stringify(b)} in ${w} by ${h}`);
 
 test("the reply popup is whole in sight at every edge, hides no selected words where there is room, and can be dragged", async (t) => {
-  const port = await serve(t, HAMLET), browser = await chromium.launch({ channel: "chrome" });
-  t.after(() => browser.close());
+  const port = await serve(t, HAMLET), browser = await chrome(t);
   for (const [width, height] of [[1300, 850], [700, 420], [390, 780]]) {
     const page = await (await browser.newContext({ viewport: { width, height } })).newPage(), pop = page.locator(".pop"), errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message)).setDefaultTimeout(5000);
@@ -107,8 +107,7 @@ test("a comment's circle sits beside its spot, leaves the thing a question is ab
   const port = await serve(t, APP), engine = new Engine(new Store(":memory:", () => 0), RULES);
   engine.createSwarm("s", "g", [{ key: "a", title: "The orders page", brief: "b", deps: [], files: ["a"], checks: ["true"] }]);
   const looks = { address: async () => port, front: async () => undefined, missing: async () => [] } as unknown as Looks;
-  const previews = new Previews(engine, looks, {} as Files, () => true, (task, words) => void engine.send("owner", task, "note", words)), browser = await chromium.launch({ channel: "chrome" });
-  t.after(async () => (await browser.close(), await previews.close()));
+  const previews = new Previews(engine, looks, {} as Files, () => true, (task, words) => void engine.send("owner", task, "note", words)), browser = await chrome(t, () => previews.close());
   for (const [width, height] of [[1200, 800], [390, 780]]) {
     const page = await (await browser.newContext({ viewport: { width, height } })).newPage(), errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message)).setDefaultTimeout(5000);
