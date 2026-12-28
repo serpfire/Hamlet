@@ -1,0 +1,94 @@
+# 6. Safety, privacy and cost
+
+Agents run code on your Mac. This page says what holds them, what does not, and what they cost.
+
+[All pages](README.md) · Before: [Every setting](5-settings.md) · Next: [When something is wrong](7-problems.md)
+
+## The short version
+
+- Agents write only in their own copy of the code, temp folders and package caches.
+- They cannot read the usual places where sign-ins are kept, and cannot push.
+- **They can read the rest of your home folder.** Keep no passwords in loose files.
+- Your code goes to the companies whose models you use, as when you use Claude Code yourself.
+- Use it first on a repository you can afford to repair. It is an early version, with one security review and no outside audit.
+
+## What agents can and cannot do
+
+| | |
+|---|---|
+| Read SSH keys, cloud and Git sign-ins, the keychain, browser data, shell history | No |
+| Read other files in your home folder | **Yes** |
+| Write outside their own copy, temp folders and package caches | No |
+| Push to GitHub, or commit | No |
+| Reach the internet from a command | No, unless you list the site in `internet` |
+| Run while you sleep | Yes, until the work is done or your plan runs out |
+| Start a GitHub issue you did not pick | Yes, one by someone who can push, unless you [choose what it may start](2-everyday-use.md#work-from-github-issues) |
+
+<details>
+<summary>What runs outside the sandbox</summary>
+
+- Your `deploys`, and the commands in `lookups`
+- Hamlet itself, which commits, pushes and talks to GitHub with your own sign-in
+- Claude Code and Codex, whose commands are held by their own sandboxes
+
+</details>
+
+<details>
+<summary>Two settings that take protection away</summary>
+
+- `"githubAccount": true` lets agents act on GitHub as you, pushing included. Leave it off.
+- `"checkNetwork": true` lets your tests reach the internet, and so any code an agent wrote.
+
+</details>
+
+## The page
+
+The page answers only on this Mac, and only in a browser that opened the link with its key. Do not put it on the internet or share the link: whoever opens it can have agents run code on your Mac.
+
+The key is in `~/.harness`. Delete the `.key` file there and start again to get a new one.
+
+## Issues from strangers
+
+On a public repository anyone can write an issue, and an issue can hold instructions meant for an agent. Hamlet marks issues by people who cannot push, and never starts one by itself. **Read it before you build it.**
+
+## What leaves your Mac
+
+| To | What | When |
+|---|---|---|
+| Anthropic | The code and messages an agent works with | Always |
+| OpenAI | The same | Only if you use Codex |
+| GitHub | Your pushes, and what Hamlet says on issues | If your project is there |
+| OpenRouter | The output of failed tests, and what the change touched | Only if you put a key in the keychain as `hamlet-openrouter-api-key` |
+
+Nothing goes to the makers of Hamlet. There is no account and no tracking.
+
+## Paying for Claude
+
+**With your plan** is the usual way. Hamlet uses the sign-in Claude Code has on this Mac, and never sees it. **Today** shows how much is left. When it runs out, work waits and goes on by itself.
+
+> Whether a plan may be used with a tool like this is not fully settled. Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to the unmodified Claude Code with your
+> own plan, which is what Hamlet starts. The same page asks developers of tools to use API keys, does not let them route requests through a plan on behalf of their users, and says plans are for ordinary, individual use. Hamlet has no word from Anthropic on this.
+
+**With an API key**, put the key in your keychain. This asks for it, so it stays out of your shell's history:
+
+```sh
+security add-generic-password -U -s hamlet-anthropic-api-key -a "$USER" -w
+```
+
+Then add `"apiKeys": ["claude"]` to `harness.json` and start again. Set a spending limit in the [Anthropic Console](https://platform.claude.com) first.
+
+**Codex** uses the sign-in of its own command. For an API key, run `printenv OPENAI_API_KEY | codex login --with-api-key`.
+
+<details>
+<summary>Use less</summary>
+
+- Fewer agents at once: **Settings**, **More**, **Agents at once**. It lowers how fast you use the plan, more than how much.
+- A smaller model for some work: `"models": { "claude": "sonnet" }`, and `"model"` for each reviewer.
+- Fewer reviewers, and narrower `paths` for those you keep.
+- Press **Pause all new work** on **Settings** when you leave. When it is not paused and has nothing to do, Hamlet asks its orchestrator now and then whether there is something to start: after 5 minutes, half an hour later, and then less and less often, down to every 4 hours. Pausing stops that too.
+
+**Numbers** shows which step takes the most.
+
+</details>
+
+**Next:** [When something is wrong](7-problems.md)
