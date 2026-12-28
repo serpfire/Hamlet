@@ -1,4 +1,5 @@
 // The service's ports: they join the engine to worktrees, workers, checks and reviewers.
+import { instructions } from "./agents.ts";
 import { flagsOf, printOf } from "./asks.ts";
 import { asleep } from "./awake.ts";
 import { Bench } from "./bench.ts";
@@ -64,37 +65,8 @@ export type Worker = Readonly<{
   steer(attempt: string, text: string): Promise<boolean>;
 }>;
 
-/** The owner's rules for code, said once: builders work to them, reviewers hold them to it, and the orchestrator plans by them. */
-export const CODE_RULES: readonly string[] = [
-  "Write nothing twice. Before you add a component, function, style or query, search the repo for one that does the job, and use or extend it. A near copy is a copy.",
-  "Put each outside service, provider or data source behind one adapter with a shared interface. The rest of the code uses the interface and never asks which one it has.",
-];
-
 /** Told to builders and to all who read a change. */
 export const HOW_TO_SEARCH = "Search the repo with `git grep -nP`, never with -E. Here -E takes many times the time and memory, which slows every other agent, and it misses `\\bname\\b`, so it can say that nothing uses a thing that is in use. Name the folders to search where you can. Only git grep has -P: the Mac's own grep does not.";
-
-const HOW_TO_WORK = `You are one agent in a swarm. Other agents are building the tasks around yours at the same time.
-- The files listed are the plan's guess at what your task needs. When the work truly needs another file, claim it with need_files and change it. Work in this worktree only.
-- Do not commit, push or deploy. When you stop, the harness runs your checks and saves your work.
-- Finish the whole task before you stop. Try your work first with the test files it touches, each by its name, one run at a time and with at most 4 workers, and fix what fails.
-- Never run a whole test suite in here, nor its shards side by side: a few agents doing so stop every other test on this machine. When you stop, the harness runs your checks where there is room, and gives you back what failed.
-- ${HOW_TO_SEARCH}
-- ${CODE_RULES.join("\n- ")}
-- To reach another agent use the send_message tool. After asking a question, do whatever does not depend on the answer, then stop. You are woken with the reply.
-- When you settle an interface another task uses, send it to that task as a contract.
-- When the plan is wrong or leaves something out, ask the orchestrator with ask_lead and go on with the rest. It can change your files, checks and brief while you work.
-- When you carry over finished work, such as old commits, bring over what they did. Do not redesign the screen or add to it.
-- When you are told to wait, or the preview itself is broken, say so once and stop. Do not link or install packages by hand to get round it.
-- For a choice you cannot settle from the code, use the decide tool, with a recommended option. The orchestrator answers it, or asks the owner. Never ask in plain text. Look a fact up before you ask: look_up reads live data, when you have it.
-- The blocked tool is the last resort, for work that no change of yours can finish. A problem in this environment, such as a missing setting, is no reason to stop: do all that can be done, prove it another way, and say what is left. If the work was done before you came, use already_done.
-- End with two or three plain sentences: what changed and anything the next task must know.`;
-
-const HOW_TO_DESIGN = `This task changes a screen, so its look is part of the work.
-1. Before you write any markup, look at the nearest existing screen with the look tool. Use its components, and match its spacing and type.
-2. Build it with real content and every state it can be in: loading, empty, error, and very long text.
-3. Look at it. Name the weakest thing in the picture, fix that, and look again. Go on until a careful designer would leave it alone. For finished work you carry over, fix only what broke on the way. When nothing visible changes, such as new calculations or a component that no page has yet, one look at a page they feed is enough: do not touch its design.
-4. Take out any test data you put in, then look one last time, then stop. An edit to a screen file after that look means another look.
-Judge the picture, not your code: what the eye lands on first, whether it is the thing the person came for, what could go, and whether it holds up on a phone and on a very large screen, where the space should earn its place and lines should not run on. The measured problems that come back are the least of it.`;
 
 /** The owner shapes a screen while it is being built, and not once it is finished. */
 const NOTHING_SEEN = `The planner says that nobody can see a difference from this task yet. Keep it so: touch no template, style or text. One look, to see that a page it feeds still works, is enough, and there is nothing to ask the owner. A second reader checks this afterwards. If something visible does have to change, say so to the orchestrator before you build it.`;
@@ -121,12 +93,12 @@ export function mailText(messages: TurnInput["messages"]): string {
   return messages.map((m) => `[message ${m.id} from ${m.from}, ${m.kind}]\n${m.body}`).join("\n\n");
 }
 
-export function promptFor(input: TurnInput, related: Related): string {
+export function promptFor(input: TurnInput, related: Related, project: Pick<Project, "agents">): string {
   const mail = mailText(input.messages);
   const resumed = input.resumed ? "This work was already begun. Look at your worktree and carry on from what is already there." : "";
   if (!input.first) return [resumed, related.memory ?? "", mail === "" ? "Carry on with your task." : mail].filter((p) => p !== "").join("\n\n");
   return [
-    HOW_TO_WORK,
+    instructions("builder", project, { how_to_search: HOW_TO_SEARCH, code_rules: instructions("code-rules", project) }),
     related.fileTimes ? `Keep test files fast. One that you add or edit is sent back when it takes longer than ${related.fileTimes} allows, also by itself. Test logic without drawing a page where you can, draw the smallest component that shows the behavior, use fake timers instead of waiting, and build what a file's tests share once for the file.` : "",
     related.bites ? "Write tests that fail without your change, for the reason your task is about. When you stop, the test files you added or changed are run once on the code without it, and your work comes back when all of them pass there. Work that your brief says is meant to change nothing is not held to that." : "",
     `# Task ${input.task}: ${input.title}`,
@@ -199,7 +171,7 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
       needs: store.all("select needs from deps where task = ? order by needs", input.task).map((r) => r.needs),
       dependents: store.all("select task from deps where needs = ? order by task", input.task).map((r) => r.task),
       guides: guidesFor(project, path), lists: checks.lists.files, trial: trialRules(store, project, input), helper: helperBrief(store, input.attempt), sites: project.internet, github: project.github && !project.githubAccount, fileTimes: project.fileTimes, bites: ruleOn(project, store, "bites"),
-      ...(looks && input.files.some((f) => onScreen(f)) ? { design: [HOW_TO_DESIGN, markOf(store, input.task) !== null ? NOTHING_SEEN : asleep(store) ? WITHOUT_OWNER : WITH_OWNER, ...(project.preview!.about ? [project.preview!.about] : []), ...project.preview!.guides.map((g) => `Read ${g} first. It says what good design is here.`), ...(steered(input.files, project) ? [STEERED] : [])].join("\n\n") } : {}),
+      ...(looks && input.files.some((f) => onScreen(f)) ? { design: [instructions("screen-builder", project), markOf(store, input.task) !== null ? NOTHING_SEEN : asleep(store) ? WITHOUT_OWNER : WITH_OWNER, ...(project.preview!.about ? [project.preview!.about] : []), ...project.preview!.guides.map((g) => `Read ${g} first. It says what good design is here.`), ...(steered(input.files, project) ? [STEERED] : [])].join("\n\n") } : {}),
     };
     const { attempt, provider } = input;
     const helper = project.rules.helper !== null && isHelper(store, attempt) ? project.rules.helper : null;
@@ -222,7 +194,7 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
       // With no session to go on with, the worker knows nothing yet, whatever the turn's number.
       const begins = session === null || input.first;
       const memory = begins ? learning?.brief(`${input.title} ${input.brief} ${input.files.join(" ")}`, told(attempt), input) : newPreferences(attempt);
-      const brief = promptFor(session === null ? { ...input, first: true, resumed: input.resumed || !input.first } : input, { ...related, memory });
+      const brief = promptFor(session === null ? { ...input, first: true, resumed: input.resumed || !input.first } : input, { ...related, memory }, project);
       const prompt = session === null && handoffs.note(attempt) !== null ? `${brief}\n\n${handoffs.carried(input.task, attempt, await repo.live(input.task))}` : brief;
       let size = 0, asked = false, out: number | null = null;
       // Another model than the builders' may have a limit of its own. That one says nothing of the builders' and must not stop them.

@@ -2,6 +2,7 @@
 // its proof: code runs it, and only code decides what blocks. A serious finding is fixed or answered, never dropped.
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { instructions } from "./agents.ts";
 import { addFiles } from "./bench.ts";
 import { tail, type Checks } from "./checks.ts";
 import { Clock } from "./clock.ts";
@@ -243,12 +244,7 @@ The author's evidence: ${f.answer}${ran === null ? "" : `\n\nIts proof was run a
   }
 
   private pictureAsk(reviewer: Reviewer, about: string, shots: readonly string[]): string {
-    return `Judge how this screen looks and reads. ${reviewer.focus}
-You did not build it and you are not shown the code. Open every picture below, at each size, before you judge.
-- serious: a person would miss the main thing, misread something, get stuck, or see something broken or careless. Anything else is minor.
-- file: the picture's name. line: 0. proof: null.
-${SHORT}
-- problem: what you see and where. harm: what it costs the person, and the change that would fix it.
+    return `${instructions("screen-reviewer", this.project, { focus: reviewer.focus, one_line_summary: SHORT })}
 
 # What the screen is for
 
@@ -260,15 +256,14 @@ ${shots.join("\n")}`;
   }
 
   private firstAsk(reviewer: Reviewer, about: string, patch: string, cases: boolean, scope: boolean, same: boolean): string {
-    return `Review this change. ${reviewer.focus}
-Report everything you suspect. Read the code around it, its callers included, and run what you need; you cannot edit it.
-- The harness runs the test suites itself. Run only the test files that bear on this change, each by its name, one run at a time and with at most 4 workers. A whole suite or a shard of one is refused: it starves every other test on this machine.
-- ${HOW_TO_SEARCH}
-- serious: it gives a wrong result, loses or exposes data, or breaks something that worked. Anything else is minor.
-- proof: a command that FAILS because of the defect and would pass once it is fixed, with any new test file it needs. It must start with one of: ${this.project.allowChecks.join(", ")}. Try it with try_proof before you file it, if you have that tool: it puts your file in place and runs it the right way. A proof in which no test runs is none. Use null when no command can show it.
-${SHORT}
-${this.checks.lists.files.length > 0 ? `- The harness writes these files itself, once the change is laid on main: ${this.checks.lists.files.join(", ")}. That one of them is not part of the change, or is out of date in your worktree, is no problem.\n` : ""}- A second copy of something the repo already has is serious: name the file that has it. So is code that asks which provider or service it has instead of using their shared interface.
-${cases ? `- Under "${CASES}" below stand the cases that were asked for. Look for a test of each, new or there before, that would fail if the case went wrong. A case without one is serious: name the case, and use null as proof. The other reviewers leave this to you.\n` : ""}${scope ? `- After "${SCOPE}" below stands what is not part of this work. A change that does any of it is serious, however good it is: name the lines, and use null as proof. What the work itself cannot do without is no part of that, nor is what a message from the owner or the orchestrator asked for. The other reviewers leave this to you.\n` : ""}${same ? `- After "${SAME}" below stands why nobody should notice this work, and so its tests were not held to fail without it. Anything it does change for who uses the app or calls the code is serious: say what, with a proof where one can show it. The other reviewers leave this to you.\n` : ""}- Descriptions, comments and commit messages are claims, not evidence. Judge what the code does.
+    const lists = this.checks.lists.files;
+    const asked = [
+      cases ? `- Under "${CASES}" below stand the cases that were asked for. Look for a test of each, new or there before, that would fail if the case went wrong. A case without one is serious: name the case, and use null as proof. The other reviewers leave this to you.` : "",
+      scope ? `- After "${SCOPE}" below stands what is not part of this work. A change that does any of it is serious, however good it is: name the lines, and use null as proof. What the work itself cannot do without is no part of that, nor is what a message from the owner or the orchestrator asked for. The other reviewers leave this to you.` : "",
+      same ? `- After "${SAME}" below stands why nobody should notice this work, and so its tests were not held to fail without it. Anything it does change for who uses the app or calls the code is serious: say what, with a proof where one can show it. The other reviewers leave this to you.` : "",
+    ].filter((a) => a !== "").join("\n");
+    return `${instructions("reviewer", this.project, { focus: reviewer.focus, how_to_search: HOW_TO_SEARCH, allowed_checks: this.project.allowChecks.join(", "), one_line_summary: SHORT, asked_of_this_one: asked,
+      written_by_hamlet: lists.length > 0 ? `- The harness writes these files itself, once the change is laid on main: ${lists.join(", ")}. That one of them is not part of the change, or is out of date in your worktree, is no problem.` : "" })}
 
 # What the author says it is for
 

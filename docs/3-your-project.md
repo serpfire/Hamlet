@@ -129,6 +129,8 @@ Your issues and pull requests are then on the **Work** page.
 
 Agents get these files in full. They do **not** read your `CLAUDE.md` by themselves, nor your own Claude Code settings, hooks or MCP servers: only what you list.
 
+To tell one kind of agent something, such as only the reviewers, see [Meet the agents](8-meet-the-agents.md#tell-an-agent-something).
+
 <details>
 <summary>A worked example</summary>
 

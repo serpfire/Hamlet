@@ -2,7 +2,7 @@
 
 Ask first: write "What is stuck, and why?" in the chat. Hamlet looks at everything that is not moving and tells you.
 
-[All pages](README.md) · Before: [Safety, privacy and cost](6-safety-and-cost.md)
+[All pages](README.md) · Before: [Safety, privacy and cost](6-safety-and-cost.md) · Next: [Meet the agents](8-meet-the-agents.md)
 
 ## It will not start
 
@@ -49,6 +49,23 @@ Hamlet starts work only while your Mac has room: below a set load, and with a qu
 ```
 
 The usual load is `1.2` a core. Higher lets more run at once and makes your Mac slower. To go the other way, set fewer **Agents at once** on **Settings**, under **More**.
+
+</details>
+
+<details id="spotlight-or-fseventsd-is-busy">
+<summary>Spotlight or fseventsd uses a lot of processor or memory</summary>
+
+Agents and their tests write and delete many files, and macOS follows each one. In Activity Monitor you may see `mds_stores` and `mdworker`, which are Spotlight, or `fseventsd`, which notes every file change on your Mac.
+
+Hamlet keeps Spotlight out of the agents' copies and the tests' temporary files: those folders end in `.noindex`, which it skips. Its clone of your project is still searched. To leave that out too, open **System Settings > Spotlight > Search Privacy** and add `~/Hamlet`.
+
+Nothing keeps `fseventsd` out, so give it less to do:
+
+- Set fewer **Agents at once** on **Settings**, under **More**.
+- Let your tests start fewer workers, and never run them in watch mode.
+- Write large test files once and share them, instead of making them again for every test.
+
+What these programs use counts as used. So when they leave less than a quarter of your memory free, new work waits until it is back.
 
 </details>
 

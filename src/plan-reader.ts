@@ -2,6 +2,7 @@
 // no place, begins only while this machine has room and new work is not paused, and a task whose turn comes starts whether it was read or not. What it finds
 // goes to the orchestrator, which corrects the task, also while it is being built.
 // It is no step of the engine, so nothing of it is left for a restart, or an older build, to carry out: what was cut off is read again.
+import { instructions } from "./agents.ts";
 import type { Engine } from "./engine.ts";
 import type { Planning } from "./planning.ts";
 import { HOW_TO_SEARCH } from "./ports.ts";
@@ -98,16 +99,7 @@ Look at each one in the code. Where it holds, correct the task now with edit_tas
 
   private ask(row: Readonly<Record<string, any>>, others: readonly Readonly<Record<string, any>>[]): string {
     const list = (json: string): string => (JSON.parse(json) as string[]).map((f) => `- ${f}`).join("\n");
-    return `Another agent, on the same model as you, will build the plan below, and knows only what it says. Read it as if you had to build it now, with the code here open, and ask of each part: could I build this without guessing?
-Look for what would make its builder guess, build the wrong thing or get stuck:
-- a place where you would have to guess what is meant, or stop and ask, because two readings lead to different work and neither the plan nor the code says which;
-- a file, function, route, table or behavior that is not as the plan says;
-- something else that uses the part it changes and that the plan does not name;
-- what the plan marks as not verified: settle it from the code, and say so only where it changes the plan;
-- a check that does not show the work is done.
-Report only what you saw in the code, at most ${MOST}, the worst first. Style, wishes and what a builder finds out by itself in a minute are no problems. An empty list is a good answer.
-- says: what the plan says or leaves out, in one line. code: what is so, with the file and line. fix: the words to put in the plan, in one or two lines.
-Read and search only. Run no tests and change nothing. ${HOW_TO_SEARCH}
+    return `${instructions("plan-reader", this.repo.project, { most_problems: String(MOST), how_to_search: HOW_TO_SEARCH })}
 
 # ${row.title}
 

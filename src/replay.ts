@@ -3,6 +3,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentProblems } from "./agents.ts";
 import { Checks } from "./checks.ts";
 import { claudeWorker } from "./claude.ts";
 import { codexWorker } from "./codex.ts";
@@ -17,7 +18,8 @@ if (!file || shas.length === 0) {
   console.error("usage: node src/replay.ts <harness.json> <commit>...");
   process.exit(2);
 }
-const given = readProject(file);
+const given = readProject(file), faults = agentProblems(given);
+if (faults.length > 0) throw new Error(`The agents' instructions:\n${faults.join("\n")}`);
 const project = { ...given, work: mkdtempSync(join(tmpdir(), "replay-")) };
 const store = new Store(join(project.work, "replay.db"), Date.now);
 const engine = new Engine(store, project.rules);

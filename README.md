@@ -31,6 +31,7 @@ It opens on a practice site, so nothing of yours is touched. Ask for something, 
 | [**Every setting**](docs/5-settings.md) | The whole of `harness.json` |
 | [**Safety, privacy and cost**](docs/6-safety-and-cost.md) | What agents can reach, what leaves your Mac, plans and API keys |
 | [**When something is wrong**](docs/7-problems.md) | It is stuck, slow or did the wrong thing |
+| [**Meet the agents**](docs/8-meet-the-agents.md) | Who does what, and how to change what each one is told |
 
 ## How it works
 

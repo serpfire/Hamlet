@@ -17,12 +17,14 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   writeFileSync(join(dir, "repo/x.txt"), "0");
   git(join(dir, "repo"), "add", "."), git(join(dir, "repo"), "commit", "--quiet", "-m", "x"), git(join(dir, "repo"), "push", "--quiet", "origin", "HEAD:main");
   writeFileSync(join(dir, "harness.json"), JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
-  const steered: string[] = [], lines: string[] = [];
+  mkdirSync(join(dir, "agents")), writeFileSync(join(dir, "agents/orchestrator.md"), "- Call every new thing after a river.\n"), writeFileSync(join(dir, "agents/builder.md"), "- Sing while you build.\n");
+  const steered: string[] = [], lines: string[] = [], briefs: string[] = [];
   let took: () => void = () => {}, held: Promise<void> | undefined;
   const answered = new Promise<void>((resolve) => (took = resolve)), done = { ok: true, tokens: 1, turns: 1 };
   const claude = {
     run: async (call: WorkerCall) => {
       if (call.mode === "orchestrate") return (lines.push(call.prompt), await held, { ...done, text: call.prompt.includes("[session] It is fixed.") ? "For the owner: It is fixed." : "Name it b." });
+      briefs.push(call.prompt);
       service.engine.askLead("s/a", "What should it be called?");
       await answered;
       writeFileSync(join(call.cwd, "a.txt"), "b");
@@ -37,6 +39,8 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   for (let i = 0; i < 400 && store.one("select state from cars")?.state !== "landed"; i += 1) await new Promise((r) => setTimeout(r, 50));
   assert.equal(git(join(dir, "origin.git"), "show", "main:a.txt"), "b");
   assert.match(lines[0], /You are the orchestrator[\s\S]*question \d+ from the agent on s\/a\] What should it be called\?/);
+  assert.match(lines[0], /This project adds the following\.[^\n]*\n- Call every new thing after a river\./);
+  assert.match(briefs[0], /^You are one agent in a swarm\.[^]*\n- Sing while you build\.\n\n[^]*# Task s\/a: a/);
   assert.match(steered[0], /from orchestrator, answer\]\nName it b\./);
   assert.deepEqual([store.one("select turns from attempts")!.turns, store.one("select count(*) n from events where type = 'chat.reply'")!.n], [1, 0]);
 

@@ -30,6 +30,8 @@ export type Reviewer = Readonly<{ name: string; provider: string; model?: string
 /** A question an agent can ask of live data through the harness, which holds the sign-in. `run` is given the question as its last argument. */
 export type Lookup = Readonly<{ name: string; run: string; about: string; for: readonly string[] }>;
 export type Project = Readonly<{
+  /** The folder beside harness.json where the project adds to what its agents are told (agents.ts). */
+  agents: string;
   name: string; repo: string; work: string; remote: string; main: string;
   /** Run once in a fresh worktree, before its first check. */
   setup: readonly string[];
@@ -218,7 +220,7 @@ export function readProject(file: string): Project {
   if (problems.length > 0) throw new Error(`${file}:\n${problems.join("\n")}`);
   const landChecks = all.landChecks.map((c: any) => (typeof c === "string" ? { run: c, paths: ["**"], slow: false } : { paths: ["**"], slow: false, ...c }));
   const preview = all.preview && { folder: ".", paths: ["**"], behind: [], steers: [], sizes: ["1440x900", "390x844", "2560x1440"], scheme: "light", looks: 2, most: 8, minText: 16, network: false, guides: [], also: [], ports: [], ...all.preview, ...(all.preview.access ? { access: resolve(at, all.preview.access) } : {}) };
-  return Object.freeze({ ...all, guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
+  return Object.freeze({ ...all, agents: resolve(at, "agents"), guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
 }
 
 /** Splits a check into a program and its arguments. Quotes group words; anything a shell would act on is refused. */
