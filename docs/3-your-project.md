@@ -69,7 +69,7 @@ With `preview`, agents look at the screens they build, and you get [live preview
 <details>
 <summary>My app needs data or a sign-in to show anything</summary>
 
-- The dev server runs in the sandbox, and reaches only this Mac. Set `"network": true` in `preview` if it needs the internet.
+- The dev server runs in the sandbox, and reaches only this computer. Set `"network": true` in `preview` if it needs the internet.
 - `signIn` is a file with a saved [Playwright sign-in](https://playwright.dev/docs/auth) for a **test account**. Never use a real person's.
 - `about` tells agents what they may do there, such as "Use the test shop only".
 
@@ -85,9 +85,9 @@ With `preview`, agents look at the screens they build, and you get [live preview
 | `scheme` | `"light"` | `"light"` or `"dark"` |
 | `guides` | `[]` | Files in your repo that say what good design is there |
 | `minText` | `16` | The smallest text, in pixels, before an agent is told |
-| `browser` | Chrome | The path of another Chromium browser |
+| `browser` | Chrome | The path of another Chromium browser. On Linux, Chromium, Edge or Brave is found by itself when Chrome is not there |
 | `looks` and `most` | `2` and `8` | The fewest and the most versions an agent looks at |
-| `ports` | any free one | The ports previews may use. Name them to [open previews from another machine](9-make-it-yours.md#more-than-one-mac) |
+| `ports` | any free one | The ports previews may use. Name them to [open previews from another machine](9-make-it-yours.md#more-than-one-computer) |
 | `also` | `[]` | More ways to open a preview, each a button: `{ "label", "to", "has" }` |
 | `behind` | `[]` | Those of `paths` that only bring data to a screen |
 | `steers` | `[]` | Scripts that draw nothing, each by its exact path |

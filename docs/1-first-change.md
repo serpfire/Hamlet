@@ -6,10 +6,10 @@ In ten minutes you will have Hamlet running, and a change built, reviewed and la
 
 ## Get ready
 
-You need a Mac with these four things:
+You need a Mac with macOS 13.5 or later, Linux, or a Windows PC with WSL2. **On Linux or Windows, [start here](10-linux-and-windows.md)** and come back for the next step. On any of them you need these four things:
 
-1. [Node 24](https://nodejs.org) or later
-2. Git 2.45 or later
+1. [Node 24.2](https://nodejs.org) or later
+2. Git 2.40 or later
 3. [Claude Code](https://code.claude.com/docs/en/setup), signed in with your own plan
 4. [Google Chrome](https://www.google.com/chrome/), which agents use to look at the screens they build
 
@@ -22,7 +22,7 @@ git --version
 claude auth status
 ```
 
-The first should say `v24` or higher, the second `2.45` or higher, and the third `"loggedIn": true`. If it says `false`, run `claude auth login`.
+The first should say `v24.2` or higher, the second `2.40` or higher, and the third `"loggedIn": true`. If it says `false`, run `claude auth login`.
 
 </details>
 
@@ -41,7 +41,7 @@ cd hamlet-run
 ./start.sh
 ```
 
-The first start fetches its packages, which takes about a minute. Then the page opens in your browser. Keep the terminal open: Hamlet runs
+The first start fetches its packages, which takes about a minute. Then the page opens in your browser. If it does not, the terminal shows the link. Keep the terminal open: Hamlet runs
 until you press Control-C there.
 
 ## Ask for something
@@ -61,7 +61,7 @@ Write in the box at the bottom, and press **Send**:
 You will see it move from *Being built* to *Being checked*, *Being reviewed* and *In line to land*. When it is done it stands under **Shipped**.
 Press **what changed** there to read the change.
 
-That took between one and nine minutes when we tried it. Most of the longer time was a busy Mac: Hamlet waits when your computer has no room.
+That took between one and nine minutes when we tried it. Most of the longer time was a busy computer: Hamlet waits when your computer has no room.
 
 <details>
 <summary>What just happened</summary>
@@ -71,7 +71,7 @@ That took between one and nine minutes when we tried it. Most of the longer time
 3. The project's checks ran, and a second agent reviewed the change.
 4. The land queue tested it once more on top of the newest main, and pushed it.
 
-The practice project is in `~/Hamlet/practice`. Its "GitHub" is a folder beside it, so nothing leaves your Mac but what Claude reads.
+The practice project is in `~/Hamlet/practice`. Its "GitHub" is a folder beside it, so nothing leaves your computer but what Claude reads.
 
 </details>
 

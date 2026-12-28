@@ -136,11 +136,11 @@ export type Project = Readonly<{
   /** Only these can be taken in with take_commit. `from` is the commit it was built on, when the work is several commits and
      this is the last. */
   takes: readonly Readonly<{ commit: string; from?: string; said: string }>[];
-  /** Providers paid for by an API key from the keychain, and not by the sign-in of their command: "claude". Codex takes a key by itself, with `codex login --with-api-key`. */
+  /** Providers paid for by an API key (keys.ts), and not by the sign-in of their command: "claude". Codex takes a key by itself, with `codex login --with-api-key`. */
   apiKeys: readonly string[];
   /** New work waits above this load a core, or below this share of free memory. A session that takes more than `sessionGb` is ended. */
   room: Limits & Readonly<{ sessionGb: number }>;
-  /** Other machines. This version runs on one Mac, so it stays empty. */
+  /** Other machines. This version runs on one machine, so it stays empty. */
   far: readonly FarSetting[];
   /** A program that waits for this harness's turn to land, for a main that another queue lands on too. See turns.ts. */
   turn: string | null;
@@ -195,7 +195,7 @@ export function readProject(file: string): Project {
     ...(Array.isArray(all.reruns) ? all.reruns : []).filter((r: any) => typeof r?.check !== "string" || typeof r?.run !== "string" || !r.run.includes("FILE") || (r.wrappers !== undefined && !Array.isArray(r.wrappers)) || (r.counted !== undefined && !isPattern(r.counted)) || !Object.values(r.steps ?? {}).every((s) => typeof s === "string" && /^[\w./-]+$/.test(s))).map((r: any) => `reruns: ${JSON.stringify(r)} needs a check, and a run that holds FILE`),
     ...(Array.isArray(all.internet) ? all.internet : [""]).filter((h: unknown) => typeof h !== "string" || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h) || /^[\d.]+$/.test(h)).map((h: unknown) => `internet: ${JSON.stringify(h)} is not one site's exact host, such as docs.example.com`),
     ...(Array.isArray(all.internet) ? all.internet : []).filter((h: unknown) => /(^|\.)github(usercontent)?\.com$/.test(String(h))).map((h: unknown) => `internet: ${h} would let a builder post there; set github to true instead, which only reads`),
-    ...(Array.isArray(all.far) && all.far.length > 0 ? ["far: this version runs on one Mac"] : []),
+    ...(Array.isArray(all.far) && all.far.length > 0 ? ["far: this version runs on one machine"] : []),
     ...(Array.isArray(all.tests) ? all.tests : []).filter((x: any) => typeof x?.under !== "string" || !/FILE|REST/.test(x?.run ?? "")).map((x: any) => `tests: ${JSON.stringify(x)} needs the folder it is for, and a run that holds FILE or REST`),
     ...(Array.isArray(all.lookups) ? all.lookups : []).filter((x: any) => [x?.name, x?.run, x?.about].some((v) => typeof v !== "string" || v === "") || !Array.isArray(x.for) || x.for.some((w: unknown) => w !== "orchestrator" && w !== "builder")).map((x: any) => `lookups: ${JSON.stringify(x)} needs a name, a run, what it is about, and whom it is for: orchestrator, builder or both`),
     ...(all.asks === null || (typeof all.asks?.script === "string" && Object.values(all.asks.classes ?? { x: 0 }).every((c: any) => c === null || (Object.hasOwn(PARTS, c?.part) && typeof c.clear === "boolean")) && Array.isArray(all.asks.migrations ?? [])) ? [] : ["asks needs a script, and for each class a part of the rule and whether it can be cleared"]),

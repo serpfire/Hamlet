@@ -3,14 +3,14 @@
 // it came, so GitHub can echo no more than the agent sent.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { request, type RequestOptions } from "node:https";
 import { createServer as listen, type Socket } from "node:net";
 import { join } from "node:path";
 import { TLSSocket } from "node:tls";
 import { promisify } from "node:util";
-import { cleanEnv, RELAYS, SCRATCH } from "./exec.ts";
+import { cleanEnv, RELAYS, scratchFolder } from "./exec.ts";
 import type { Account } from "./github-account.ts";
 
 /** The only hosts that are ever given the sign-in: the repos, the API, and where a release's files go up. */
@@ -49,8 +49,7 @@ const kept = (headers: IncomingHttpHeaders): IncomingHttpHeaders => {
 };
 
 export async function githubRelay({ account, log, now = Date.now, dial = (host) => ({ host, port: 443, servername: host }) }: RelayOptions): Promise<Relay> {
-  mkdirSync(SCRATCH, { recursive: true, mode: 0o700 });
-  const folder = mkdtempSync(join(realpathSync(SCRATCH), RELAYS)), socket = join(folder, "s");
+  const folder = mkdtempSync(join(scratchFolder(), RELAYS)), socket = join(folder, "s");
   writeFileSync(join(folder, "config.yml"), `version: "1"\nhttp_unix_socket: ${socket}\n`);
   const tls = await certificate(folder), runs = new Map<string, string>(), onward = new Map<string, number>(), open = new Set<Socket>();
 

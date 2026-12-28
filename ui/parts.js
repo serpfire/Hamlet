@@ -153,7 +153,7 @@ export const PlanRow = {
       <Act v-if="p.active" label="Stop" tool="stop_plan" :args="{ provider: p.provider }" /><Act v-else label="Start" tool="use_plan" :args="{ provider: p.provider, name: p.name }" /></div>
       <div v-if="p.levels.length" class="windows"><div v-for="l in p.levels" :key="l.name" :title="l.resets ? 'Resets ' + when(l.resets) : null"><span>{{ window_(l.name) }}</span><div class="bar"><i :class="l.used >= 90 ? 'f' : l.used >= 75 ? 'w' : 'd'" :style="{ flex: left(l) }"></i><i :style="{ flex: 100 - left(l) }"></i></div><strong>{{ left(l) }}% left</strong></div></div>
       <p v-if="p.levels[0]?.resets" class="mute">Resets {{ when(p.levels[0].resets) }}</p>
-      <template v-if="p.signedIn === false"><p class="warn">{{ p.key ? "The keychain holds no key." : "Nobody is signed in." }} Run this in a terminal, read the levels again, then press Start:</p><p><code>{{ p.signIn }}</code></p></template>
+      <template v-if="p.signedIn === false"><p class="warn">{{ p.key ? "No key is kept." : "Nobody is signed in." }} Run this in a terminal, read the levels again, then press Start:</p><p><code>{{ p.signIn }}</code></p></template>
       <p v-else-if="ends" class="warn">Its sign-in ends {{ ends }}. To renew it, run <code>{{ p.signIn }}</code> in a terminal.</p>
       <p v-if="p.note" class="mute">{{ p.note.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}</p></li>`,
 };

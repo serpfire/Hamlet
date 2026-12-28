@@ -134,7 +134,7 @@ All are on to begin with. You are told of each use.
 | `takes` | `[]` | Finished commits, by their full id, that may land as they are |
 | `track` | none | Lets no work start that is not in your tracker |
 | `turn` | none | A program that shares the main branch with another queue |
-| `early` | `[]` | For [a second machine that runs tests](9-make-it-yours.md#more-than-one-mac), which this version does not have |
+| `early` | `[]` | For [a second machine that runs tests](9-make-it-yours.md#more-than-one-computer), which this version does not have |
 | `far` | `[]` | The same. It has to stay empty |
 | `remote` | `"origin"` | The Git remote to land on |
 
@@ -142,7 +142,7 @@ Their exact form is in [`src/project.ts`](../src/project.ts).
 
 </details>
 
-## Your Mac
+## Your computer
 
 | Setting | Usual | What it is |
 |---|---|---|

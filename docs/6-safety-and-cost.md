@@ -1,6 +1,6 @@
 # 6. Safety, privacy and cost
 
-Agents run code on your Mac. This page says what holds them, what does not, and what they cost.
+Agents run code on your computer. This page says what holds them, what does not, and what they cost.
 
 [All pages](README.md) · Before: [Every setting](5-settings.md) · Next: [When something is wrong](7-problems.md)
 
@@ -16,13 +16,23 @@ Agents run code on your Mac. This page says what holds them, what does not, and 
 
 | | |
 |---|---|
-| Read SSH keys, cloud and Git sign-ins, the keychain, browser data, shell history | No |
+| Read SSH keys, cloud and Git sign-ins, the keychain or Hamlet's own keys, browser data, shell history | No |
 | Read other files in your home folder | **Yes** |
 | Write outside their own copy, temp folders and package caches | No |
 | Push to GitHub, or commit | No |
 | Reach the internet from a command | No, unless you list the site in `internet` |
 | Run while you sleep | Yes, until the work is done or your plan runs out |
 | Start a GitHub issue you did not pick | Yes, one by someone who can push, unless you [choose what it may start](2-everyday-use.md#work-from-github-issues) |
+
+<details>
+<summary>What the sandbox is on each system</summary>
+
+- **Mac:** the sandbox of macOS.
+- **Linux and WSL2:** [bubblewrap](https://github.com/containers/bubblewrap). Hamlet does not start without it. Code that agents write has a `/tmp` and a network of its own, and does not see your other programs. In WSL2 it does not see your Windows drives, unless the project itself is on one: then it can read that whole drive.
+
+Do not run Hamlet as root.
+
+</details>
 
 <details>
 <summary>What runs outside the sandbox</summary>
@@ -43,7 +53,7 @@ Agents run code on your Mac. This page says what holds them, what does not, and 
 
 ## The page
 
-The page answers only on this Mac, and only in a browser that opened the link with its key. Do not put it on the internet or share the link: whoever opens it can have agents run code on your Mac. To open it from another machine of your own, see [More than one Mac](9-make-it-yours.md#more-than-one-mac).
+The page answers only on this computer, and only in a browser that opened the link with its key. Do not put it on the internet or share the link: whoever opens it can have agents run code on your computer. To open it from another machine of your own, see [More than one computer](9-make-it-yours.md#more-than-one-computer).
 
 The key is in `~/.harness`. Delete the `.key` file there and start again to get a new one.
 
@@ -51,28 +61,36 @@ The key is in `~/.harness`. Delete the `.key` file there and start again to get 
 
 On a public repository anyone can write an issue, and an issue can hold instructions meant for an agent. Hamlet marks issues by people who cannot push, and never starts one by itself. **Read it before you build it.**
 
-## What leaves your Mac
+## What leaves your computer
 
 | To | What | When |
 |---|---|---|
 | Anthropic | The code and messages an agent works with | Always |
 | OpenAI | The same | Only if you use Codex |
 | GitHub | Your pushes, and what Hamlet says on issues | If your project is there |
-| OpenRouter | The output of failed tests, and what the change touched | Only if you put a key in the keychain as `hamlet-openrouter-api-key` |
+| OpenRouter | The output of failed tests, and what the change touched | Only if you [keep a key](#paying-for-claude) named `hamlet-openrouter-api-key` |
 
 Nothing goes to the makers of Hamlet. There is no account and no tracking.
 
 ## Paying for Claude
 
-**With your plan** is the usual way. Hamlet uses the sign-in Claude Code has on this Mac, and never sees it. **Today** shows how much is left. When it runs out, work waits and goes on by itself.
+**With your plan** is the usual way. Hamlet uses the sign-in Claude Code has on this computer, and never sees it. **Today** shows how much is left. When it runs out, work waits and goes on by itself.
 
 > Whether a plan may be used with a tool like this is not fully settled. Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to the unmodified Claude Code with your
 > own plan, which is what Hamlet starts. The same page asks developers of tools to use API keys, does not let them route requests through a plan on behalf of their users, and says plans are for ordinary, individual use. Hamlet has no word from Anthropic on this.
 
-**With an API key**, put the key in your keychain. This asks for it, so it stays out of your shell's history:
+**With an API key**, give Hamlet the key once. Both of these ask for it, so it stays out of your shell's history.
+
+On a Mac, the keychain keeps it:
 
 ```sh
 security add-generic-password -U -s hamlet-anthropic-api-key -a "$USER" -w
+```
+
+On Linux and in WSL2, a file that only you can read keeps it, in `~/.harness/keys`. Run this in Hamlet's folder:
+
+```sh
+node src/keys.ts hamlet-anthropic-api-key
 ```
 
 Then add `"apiKeys": ["claude"]` to `harness.json` and start again. Set a spending limit in the [Anthropic Console](https://platform.claude.com) first.

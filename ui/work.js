@@ -190,7 +190,7 @@ export const Work = {
     const slow = computed(() => {
       const [job, ...rest] = jobs.value;
       if (tick.value < 0 || !job || Date.now() - began.value < SLOW_MS) return "";
-      const why = job.tool === "take_pulls" ? "Each one copies the whole project, which takes minutes on a busy Mac." : "GitHub is slow to answer.";
+      const why = job.tool === "take_pulls" ? "Each one copies the whole project, which takes minutes on a busy machine." : "GitHub is slow to answer.";
       return `${why} No need to press again. If you close the page, this one goes on${rest.length > 0 ? " and the others do not" : ""}.`;
     });
     const said = computed(() => {

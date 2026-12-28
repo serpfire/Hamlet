@@ -1,16 +1,22 @@
 # Hamlet
 
-Hamlet runs a small team of coding agents on your Mac. You say what you want in a chat. It plans the work, runs Claude Code and Codex
+Hamlet runs a small team of coding agents on your own computer. You say what you want in a chat. It plans the work, runs Claude Code and Codex
 side by side on it, reviews and tests each change, and lands on your main branch only what passes.
 
 ![Hamlet at work on a small bakery site: a screen to look at on the left, the chat in the middle, and the agent at work on the right](docs/images/today-building.png)
 
-Free, open source, and early. It runs on one Mac, for one person. There is no account, and nothing goes to the makers of Hamlet.
+Free, open source, and early. It runs on one computer, for one person. There is no account, and nothing goes to the makers of Hamlet.
 
 ## Start in five minutes
 
-You need a Mac with [Node 24](https://nodejs.org) or later, Git 2.45 or later, [Google Chrome](https://www.google.com/chrome/), and
-[Claude Code](https://code.claude.com/docs/en/setup) signed in with your own plan.
+| Your computer | How far it is tested |
+|---|---|
+| **Mac**, macOS 13.5 or later | Used every day on Apple silicon. Nothing in it needs Apple silicon, but no Intel Mac has tried it |
+| **Linux** | New. Its own tests pass on Ubuntu 24.04. Not tried yet with a real Claude sign-in |
+| **Windows**, inside WSL2 | New. Not tried on a Windows PC yet |
+
+You need [Node 24.2](https://nodejs.org) or later, Git 2.40 or later, [Google Chrome](https://www.google.com/chrome/), and
+[Claude Code](https://code.claude.com/docs/en/setup) signed in with your own plan. Linux and Windows need [two more packages](docs/10-linux-and-windows.md).
 
 ```sh
 git clone https://github.com/serpfire/hamlet-run.git
@@ -29,10 +35,11 @@ It opens on a practice site, so nothing of yours is touched. Ask for something, 
 | [**Your own project**](docs/3-your-project.md) | Set it up on real code |
 | [**How changes land**](docs/4-how-changes-land.md) | What stands between an agent and your main branch |
 | [**Every setting**](docs/5-settings.md) | The whole of `harness.json` |
-| [**Safety, privacy and cost**](docs/6-safety-and-cost.md) | What agents can reach, what leaves your Mac, plans and API keys |
+| [**Safety, privacy and cost**](docs/6-safety-and-cost.md) | What agents can reach, what leaves your computer, plans and API keys |
 | [**When something is wrong**](docs/7-problems.md) | It is stuck, slow or did the wrong thing |
 | [**Meet the agents**](docs/8-meet-the-agents.md) | Who does what, and how to change what each one is told |
-| [**Make it yours**](docs/9-make-it-yours.md) | Themes, more than one Mac, and prompts for building what is missing |
+| [**Make it yours**](docs/9-make-it-yours.md) | Themes, more than one computer, and prompts for building what is missing |
+| [**Linux and Windows**](docs/10-linux-and-windows.md) | Set it up there, and what is different from a Mac |
 
 ## How it works
 
@@ -58,7 +65,7 @@ flowchart TD
 
 - **What passes your checks is pushed to your main branch.** Read [Your own project](docs/3-your-project.md#decide-what-must-pass) first.
 - **With GitHub Issues connected, it starts open issues by itself** when it has nothing else to do. [Choose what it may start](docs/2-everyday-use.md#work-from-github-issues).
-- Agents run in the macOS sandbox. They cannot push or read the usual places for sign-ins, but **they can read the rest of your home folder**.
+- Agents run in a sandbox: the one of macOS, or bubblewrap on Linux and in WSL2. They cannot push or read the usual places for sign-ins, but **they can read the rest of your home folder**.
 - Your code goes to the companies whose models you use.
 - Anthropic has not said that a Claude plan may be used with a tool like this. [What its terms say](docs/6-safety-and-cost.md#paying-for-claude), and how to use an API key.
 
@@ -73,8 +80,10 @@ Claude Max plan, with two very small projects:
 - A GitHub issue picked on the Work page was built and landed, and the issue was closed.
 - An agent asked to try could not open SSH keys, the keychain, GitHub's sign-in, shell history or browser data, or write in the home folder.
 
-Not tried yet: paying by API key, Codex, a deploy, and a project of real size. Three of the 683 tests, all in `test/github-relay.test.ts`, fail on
-the Mac it was made on. They cover `githubAccount`, a setting that is off.
+On Linux, one small change went from request to landed on Ubuntu 24.04, with a stand-in for Claude's answers.
+
+Not tried yet: a real Claude sign-in on Linux, a Windows PC, paying by API key, Codex, a deploy, and a project of real size. Three tests in `test/github-relay.test.ts` fail on
+the Mac it was made on, because of a guard script around Git there. They cover `githubAccount`, a setting that is off.
 
 </details>
 

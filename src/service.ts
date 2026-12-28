@@ -210,7 +210,10 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
   // Shown on the start page while it lasts. The words never hold the sign-in.
   const account = project.githubAccount && (options.signIn || !options.workers) ? githubAccount((words) => (console.error(words ?? "GitHub works again"), store.event(words === null ? "github.signed-in" : "github.signed-out", "service", { words })), options.signIn) : null;
   let noRelay: string | null = null;
-  const github = account && await githubRelay({ account, log: (line) => console.log(line) }).catch((error: Error) => (console.error("GitHub relay:", error), noRelay = `the relay did not start: ${error.message.split("\n")[0].slice(0, 200)}`, null));
+  // Claude Code can open one socket to its commands on a Mac. On Linux it opens all or none, and all would open the fence.
+  const closed = process.platform === "linux" && !options.workers;
+  if (account && closed) noRelay = "on Linux, Claude Code's fence cannot open the way to it alone. To hide this line, set \"githubAccount\": false in harness.json";
+  const github = !account || closed ? null : await githubRelay({ account, log: (line) => console.log(line) }).catch((error: Error) => (console.error("GitHub relay:", error), noRelay = `the relay did not start: ${error.message.split("\n")[0].slice(0, 200)}`, null));
   account?.token();
   const workers = options.workers ?? { claude: claudeWorker({ toolsUrl, reviewTools: true, github, sites: project.internet, env: () => plans.envNow("claude") }), codex: codexWorker({ toolsUrl, sites: project.internet, env: () => plans.envNow("codex") }) };
   const ports = makePorts({ looks, learning, files, engine, project, repo, checks, workers });

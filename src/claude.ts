@@ -4,7 +4,7 @@ import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_pr
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { cleanEnv, SECRETS } from "./exec.ts";
+import { cleanEnv, secretsFor } from "./exec.ts";
 import { GITHUB_WORDS } from "./github-account.ts";
 import type { Relay } from "./github-relay.ts";
 import { processes } from "./processes.ts";
@@ -29,13 +29,13 @@ const TOOL_MS = 20 * 60_000;
 
 /** Only a builder's commands may reach `sites`, and no other host. Every role's may speak to the GitHub relay at `github`, when there is one. The orchestrator may read their pages with the tool for that alone. */
 function settings(cwd: string, readOnly: boolean, sites: readonly string[], pages: readonly string[], github: string | null): object {
-  const inside = `/${cwd}/**`;
+  const inside = `/${cwd}/**`, secrets = secretsFor(cwd);
   return {
     hooks: BEFORE_BASH,
-    sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, ...(sites.length > 0 || github ? { network: { ...(sites.length > 0 ? { allowedDomains: sites } : {}), ...(github ? { allowUnixSockets: [github] } : {}) } } : {}), filesystem: { denyRead: SECRETS, ...(readOnly ? { denyWrite: [cwd] } : {}) } },
+    sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, ...(process.platform === "linux" ? { credentials: { envVars: [{ name: "ANTHROPIC_API_KEY", mode: "deny" }] } } : {}), ...(sites.length > 0 || github ? { network: { ...(sites.length > 0 ? { allowedDomains: sites } : {}), ...(github ? { allowUnixSockets: [github] } : {}) } } : {}), filesystem: { denyRead: secrets, ...(readOnly ? { denyWrite: [cwd] } : {}) } },
     permissions: {
       allow: ["Bash", "Read", "Glob", "Grep", "mcp__harness", ...(readOnly ? [] : [`Edit(${inside})`, `Write(${inside})`]), ...pages.map((s) => `WebFetch(domain:${s})`)],
-      deny: [...SECRETS.flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`]), ...(github ? [] : ["Bash(git push:*)"]), "Bash(git commit:*)"],
+      deny: [...secrets.flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`]), ...(github ? [] : ["Bash(git push:*)"]), "Bash(git commit:*)"],
     },
   };
 }

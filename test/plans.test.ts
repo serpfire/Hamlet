@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Engine, Refused, RULES } from "../src/engine.ts";
-import { claudeLevels, codexLevels, KEYCHAIN, keepSession, Plans, sessionOf } from "../src/plans.ts";
+import { claudeLevels, codexLevels, keepSession, Plans, sessionOf } from "../src/plans.ts";
+import { ANTHROPIC } from "../src/keys.ts";
 import { Store } from "../src/store.ts";
 
 const ROOM = { widthEnv: "SLOTS", testWidth: 8 } as never;
@@ -37,7 +38,7 @@ test("without a key each command keeps its own sign-in, and no key reaches it", 
 test("with a key, Claude alone gets it and keeps it from the commands an agent runs", () => {
   const { plans } = make(["claude"], () => "k");
   const env = plans.envNow("claude");
-  assert.deepEqual([env.ANTHROPIC_API_KEY, env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB], ["k", "1"]);
+  assert.deepEqual([env.ANTHROPIC_API_KEY, env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB], ["k", process.platform === "linux" ? undefined : "1"]);
   assert.equal(plans.envNow("codex").ANTHROPIC_API_KEY, undefined);
   assert.equal(JSON.stringify(plans.list()).includes('"k"'), false, "the key is never shown");
 });
@@ -45,10 +46,10 @@ test("with a key, Claude alone gets it and keeps it from the commands an agent r
 test("a missing key stops Claude and says what to run, and never falls back on the plan", async () => {
   let key: string | null = null;
   const { engine, plans } = make(["claude"], () => key);
-  assert.throws(() => plans.envNow("claude"), new RegExp(KEYCHAIN));
+  assert.throws(() => plans.envNow("claude"), new RegExp(ANTHROPIC));
   await (plans as unknown as { read(p: string): Promise<void> }).read("claude");
   assert.match(engine.resting().get("claude")!, /no plan is in use/);
-  assert.throws(() => plans.use("claude", "main"), /security add-generic-password/);
+  assert.throws(() => plans.use("claude", "main"), process.platform === "darwin" ? /security add-generic-password/ : /node ".*keys\.ts" hamlet-anthropic-api-key/);
   key = "k";
   await (plans as unknown as { read(p: string): Promise<void> }).read("claude");
   plans.use("claude", "main");

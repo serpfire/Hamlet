@@ -44,7 +44,7 @@ export class Bench {
     // The project's tests start no more workers than they were given room for.
     const width = room.widthEnv ? { [room.widthEnv]: String(widthOf(command, room)) } : {};
     try {
-      return await run(...guarded(program, args, path, project.checkNetwork, [join(project.repo, ".git", "objects")]), { cwd: path, signal, keep: WHOLE, env: cleanEnv({ TMPDIR: temp.path, ...width, ...(record ? { NODE_V8_COVERAGE: record } : {}) }), about: { what: `Test: ${command.slice(0, 120)}`, ref: basename(path) } });
+      return await run(...guarded(program, args, path, project.checkNetwork, [join(project.repo, ".git", "objects"), temp.path, ...(record ? [record] : [])]), { cwd: path, signal, keep: WHOLE, env: cleanEnv({ TMPDIR: temp.path, ...width, ...(record ? { NODE_V8_COVERAGE: record } : {}) }), about: { what: `Test: ${command.slice(0, 120)}`, ref: basename(path) } });
     } finally {
       temp.drop();
     }
@@ -73,7 +73,7 @@ export class Bench {
     for (const command of this.repo.project.setup) {
       const [program, ...args] = commandWords(command);
       const temp = scratch();
-      const ran = await run(...guarded(program, args, path, true, [...CACHES, ...this.repo.project.setupWrites]), { cwd: path, signal, env: cleanEnv({ TMPDIR: temp.path, HUSKY: "0", npm_config_userconfig: "/dev/null" }), about: { what: `Setting up: ${command}`, ref: basename(path) } }).finally(() => temp.drop());
+      const ran = await run(...guarded(program, args, path, true, [...CACHES, ...this.repo.project.setupWrites, temp.path]), { cwd: path, signal, env: cleanEnv({ TMPDIR: temp.path, HUSKY: "0", npm_config_userconfig: "/dev/null" }), about: { what: `Setting up: ${command}`, ref: basename(path) } }).finally(() => temp.drop());
       if (ran.code !== 0) return `setup "${command}" failed: ${ran.out.slice(-2000)}`;
     }
     writeFileSync(mark, "");

@@ -1,8 +1,9 @@
 // Runs one program with an argument list, never through a shell.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fence, LINUX_SECRETS, moved, windowsDrives } from "./linux.ts";
 import { processes, type About } from "./processes.ts";
 
 /** How the name of a GitHub relay's folder in SCRATCH begins (github-relay.ts). */
@@ -11,9 +12,15 @@ export const RELAYS = "gh-";
 /** Where a run puts its temp files: short, since a socket's path may be no longer than 104 letters, and named so Spotlight leaves
     it alone. Each run gets a folder of its own, which goes when the run ends. */
 export const SCRATCH = `/tmp/hamlet-${process.getuid?.() ?? 0}.noindex`;
-export function scratch(): Readonly<{ path: string; drop: () => void }> {
+/** SCRATCH, made if need be. Everyone can write in /tmp, so one that another user put there first is not used. */
+export function scratchFolder(): string {
   mkdirSync(SCRATCH, { recursive: true, mode: 0o700 });
-  const path = mkdtempSync(join(realpathSync(SCRATCH), "r-"));
+  const at = lstatSync(SCRATCH);
+  if (!at.isDirectory() || at.uid !== (process.getuid?.() ?? at.uid) || (at.mode & 0o022) !== 0) throw new Error(`${SCRATCH} belongs to someone else, or others can write in it. Take it away and start Hamlet again`);
+  return realpathSync(SCRATCH);
+}
+export function scratch(): Readonly<{ path: string; drop: () => void }> {
+  const path = mkdtempSync(join(scratchFolder(), "r-"));
   return { path, drop: () => rmSync(path, { recursive: true, force: true, maxRetries: 3 }) };
 }
 
@@ -21,34 +28,43 @@ export function scratch(): Readonly<{ path: string; drop: () => void }> {
 export type Ran = Readonly<{ code: number | null; out: string; stdout: string; ms: number; stopped: boolean }>;
 const KEEP = 200_000;
 
+/** Where Claude Code and Codex keep their sign-ins when the owner has moved their folders. They are told of it (cleanEnv), so an agent's command could look there. Behind a
+    link is where the thing is, and macOS goes by that. */
+const movedSignIns = ({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex }: NodeJS.ProcessEnv): string[] => {
+  const both = (p: string | undefined): string[] => (p?.startsWith("/") ? [...new Set([join(p), existsSync(p) ? realpathSync(p) : join(p)])] : []);
+  return [...both(claude).flatMap((c) => [".credentials.json", ".claude.json", "history.jsonl"].map((f) => join(c, f))), ...both(codex)];
+};
+
 /** Paths whose contents would let a worker act as the owner. No worker's shell or file tool may read them. */
-export const SECRETS: readonly string[] = [
+export const SECRETS: readonly string[] = [...[
   ".ssh", ".aws", ".azure", ".okta", ".oci", ".kube", ".docker", ".gnupg", ".vault-token", ".terraform.d", ".terraformrc", ".password-store", ".boto", ".s3cfg", ".databrickscfg",
   ".config/gcloud", ".config/gh", ".config/hub", ".config/glab-cli", ".config/git/credentials", ".config/op", ".config/containers", ".config/doctl", ".config/heroku", ".config/stripe", ".config/.wrangler", ".wrangler", "Library/Preferences/.wrangler",
   ".git-credentials", ".netrc", ".npmrc", ".yarnrc.yml", ".pypirc", ".gem/credentials", ".cargo/credentials", ".cargo/credentials.toml", ".m2/settings.xml", ".gradle/gradle.properties", ".pgpass", ".my.cnf", ".env",
   ".codex", ".claude.json", ".claude/.credentials.json", ".claude/history.jsonl", ".harness", ".bash_history", ".zsh_history", ".zsh_sessions",
+  ...(process.platform === "linux" ? [...LINUX_SECRETS] : []),
   "Library/Keychains", "Library/Application Support", "Library/Cookies", "Library/Safari", "Library/Mail", "Library/Messages", "Library/Containers", "Library/Group Containers", "Library/Mobile Documents", "Library/CloudStorage",
-].map((p) => join(homedir(), p));
+].flatMap((p) => [join(homedir(), p), ...(process.platform === "linux" ? moved([p]) : [])]), ...movedSignIns(process.env)];
+
+/** The same, with the Windows drives of WSL, for a worker's own fence. A drive that holds the worktree itself stays open. */
+const DRIVES: readonly string[] = process.platform === "linux" ? windowsDrives(readFileSync("/proc/self/mountinfo", "utf8")) : [];
+export const secretsFor = (cwd: string): readonly string[] => [...SECRETS, ...DRIVES.filter((d) => !`${cwd}/`.startsWith(`${d}/`))];
 
 /** A command that runs code an agent wrote, fenced in: it cannot read those paths, writes only in `cwd`, temp folders and `also`, and
     reaches this machine alone unless `network`. It sees no other program's variables either, since an agent's process holds sign-ins
     that its own commands never see, and it cannot speak to a GitHub relay. Refused where nothing can fence it. */
 export function guarded(command: string, args: readonly string[], cwd: string, network = false, also: readonly string[] = [], never: readonly string[] = []): readonly [string, readonly string[]] {
+  if (process.platform === "linux") return fence(command, args, { open: [cwd, ...also], shut: never, secrets: SECRETS, network });
+  if (process.platform !== "darwin") throw new Error("agents' code cannot be run safely on this system");
   const open = [...new Set([cwd, tmpdir(), "/tmp", ...also.filter((p) => existsSync(p))].map((p) => realpathSync(p)))];
-  if (process.platform === "darwin") {
-    const rules = SECRETS.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
-    const writes = open.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
-    const net = network ? "" : '(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
-    // Neither rule stops it alone: macOS gives out another program's variables while one of the two still allows it.
-    const others = '(deny process-info-pidinfo)(allow process-info-pidinfo (target same-sandbox))(deny sysctl-read (sysctl-name-prefix "kern.procargs"))';
-    const relays = `(deny network-outbound (remote unix-socket (path-regex #"^(/private)?${SCRATCH.replaceAll(".", "\\.")}/${RELAYS}")))(deny file-read* file-write* (regex #"^(/private)?${SCRATCH.replaceAll(".", "\\.")}/${RELAYS}"))`;
-    const shut = never.map((p) => `(deny file-write* (subpath ${JSON.stringify(existsSync(p) ? realpathSync(p) : p)}))`).join("");
-    // The last rule that matches wins, so the secrets come after what is allowed.
-    return ["/usr/bin/sandbox-exec", ["-p", `(version 1)(allow default)(deny file-write*)(allow file-write* ${writes} (subpath "/dev"))${net}${others}${relays}${shut}(deny file-read* file-write* ${rules})`, command, ...args]];
-  }
-  if (!existsSync("/usr/bin/bwrap")) throw new Error("bubblewrap is not installed, so agents' code cannot be run safely: install bwrap");
-  const hide = SECRETS.filter((p) => existsSync(p)).flatMap((p) => (statSync(p).isDirectory() ? ["--tmpfs", p] : ["--ro-bind", "/dev/null", p]));
-  return ["/usr/bin/bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", ...open.flatMap((p) => ["--bind", p, p]), ...never.filter((p) => existsSync(p)).flatMap((p) => ["--ro-bind", p, p]), ...hide, ...(network ? [] : ["--unshare-net"]), "--die-with-parent", "--", command, ...args]];
+  const rules = SECRETS.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
+  const writes = open.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
+  const net = network ? "" : '(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
+  // Neither rule stops it alone: macOS gives out another program's variables while one of the two still allows it.
+  const others = '(deny process-info-pidinfo)(allow process-info-pidinfo (target same-sandbox))(deny sysctl-read (sysctl-name-prefix "kern.procargs"))';
+  const relays = `(deny network-outbound (remote unix-socket (path-regex #"^(/private)?${SCRATCH.replaceAll(".", "\\.")}/${RELAYS}")))(deny file-read* file-write* (regex #"^(/private)?${SCRATCH.replaceAll(".", "\\.")}/${RELAYS}"))`;
+  const shut = never.map((p) => `(deny file-write* (subpath ${JSON.stringify(existsSync(p) ? realpathSync(p) : p)}))`).join("");
+  // The last rule that matches wins, so the secrets come after what is allowed.
+  return ["/usr/bin/sandbox-exec", ["-p", `(version 1)(allow default)(deny file-write*)(allow file-write* ${writes} (subpath "/dev"))${net}${others}${relays}${shut}(deny file-read* file-write* ${rules})`, command, ...args]];
 }
 
 /** The only variables a child sees: no token or key this service holds reaches a worker or a check. */

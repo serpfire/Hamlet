@@ -71,7 +71,7 @@ export const Settings = {
     <p v-if="!x" class="empty">Loading…</p><template v-else>
     <div v-for="i in x.ignored" :key="i.key" class="row"><p class="warn">{{ i.label }}: the stored value “{{ i.value }}” is not used, since {{ i.why }}. The usual one holds: {{ i.usual }}.</p><Act label="Clear it" tool="set_setting" :args="{ setting: i.key }" /></div>
     <section v-if="x.powers"><h2>What Hamlet may do by itself</h2><ul class="set"><OnOff v-for="p in x.powers" :key="p.power" :label="p.label" :on="p.on" tool="switch_power" :args="power(p.power)" /></ul></section>
-    <section id="settings-logins"><div class="head"><h2>Logins</h2><Act label="Read the levels again" tool="refresh_plans" :args="{}" /></div><p class="mute">Hamlet uses the sign-in each command already has on this Mac. Stop ends what that provider is doing now.</p><Plans /></section>
+    <section id="settings-logins"><div class="head"><h2>Logins</h2><Act label="Read the levels again" tool="refresh_plans" :args="{}" /></div><p class="mute">Hamlet uses the sign-in each command already has on this machine. Stop ends what that provider is doing now.</p><Plans /></section>
     <Theme />
     <section><h2>Last changes</h2><p v-if="!x.history.length" class="mute">None yet. Logins are not listed here.</p>
       <ul v-else class="set"><li v-for="h in (all ? x.history : x.history.slice(0, FEW))" :key="h.seq" class="setting"><div><h3>{{ h.label }}: {{ h.was }} to {{ h.now }}</h3><p class="mute">{{ clock(h.at) }}{{ WHO[h.by] ? ", by " + WHO[h.by] : "" }}</p></div><Act v-if="h.undo" label="Undo" :aria-label="'Undo: ' + h.label" :tool="h.power ? 'switch_power' : 'undo_setting'" :args="h.power ? { power: h.power, state: h.was } : { change: h.seq }" /></li></ul>

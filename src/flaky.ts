@@ -1,8 +1,7 @@
 // Was a failure flaky? Each test file that failed is run again by itself. Only when every one passes there is Jev asked,
 // from both runs and the change, how likely it is that the code is not at fault. A test that fails again is a real failure,
 // whatever anyone thinks of it, and so is any failure this cannot read whole.
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { howToKeep, keyWhenAsked, OPENROUTER } from "./keys.ts";
 
 /** How to run one failed file. `check` is how the commands it is for begin, and FILE in `run` is the file as it was printed.
     `wrappers` are steps that print FAIL for a suite whose own files are listed too. `counted` finds the number of failed
@@ -149,12 +148,10 @@ export function asked(seen: Case): Readonly<{ state: unknown; questions: Record<
   };
 }
 
-const KEYCHAIN = "hamlet-openrouter-api-key";
-/** Asks Jev over OpenRouter, with the key in this Mac's keychain. The key goes nowhere but the request's header. */
+/** Asks Jev over OpenRouter, with the key kept for it (keys.ts). The key goes nowhere but the request's header. */
 export const jev: Judge = async (seen, signal) => {
-  const found = await promisify(execFile)("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN, "-w"]).catch(() => null);
-  const key = found?.stdout.trim();
-  if (!key) throw new Error(`Jev has no key on this Mac: the keychain holds no "${KEYCHAIN}"`);
+  const key = await keyWhenAsked(OPENROUTER);
+  if (!key) throw new Error(`Jev has no key on this machine. To keep one, run this in a terminal: ${howToKeep(OPENROUTER)}`);
   const answer = await fetch("https://openrouter.ai/api/v1/systemone", {
     method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },

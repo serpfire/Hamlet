@@ -35,7 +35,7 @@ test("the fence opens the relay's socket and nothing else, and without the relay
     assert.deepEqual(on.sandbox.network, { ...sites, allowUnixSockets: ["/tmp/x/s"] }, mode);
     assert.deepEqual(off.sandbox.network, mode === "build" ? sites : undefined);
     assert.deepEqual({ ...on.sandbox, network: 0 }, { ...off.sandbox, network: 0 });
-    assert.equal(on.sandbox.credentials, undefined);
+    assert.doesNotMatch(JSON.stringify(on.sandbox.credentials ?? {}), /mask|GH_|GITHUB/, "GitHub's sign-in is not given to Claude Code, hidden or not");
     for (const secret of SECRETS) assert.ok(on.sandbox.filesystem.denyRead.includes(secret) && on.permissions.deny.includes(`Read(/${secret}/**)`), secret);
     assert.equal(a[a.indexOf("--append-system-prompt") + 1], GITHUB_WORDS);
     assert.ok(!on.permissions.deny.includes("Bash(git push:*)") && on.permissions.deny.includes("Bash(git commit:*)"));
@@ -120,12 +120,12 @@ test("the relay's folder holds no sign-in and no key, and goes with it", async (
   assert.ok(!existsSync(folder));
 });
 
-test("code an agent wrote cannot speak to the relay, even with the key of a run that goes on", { skip: process.platform !== "darwin" && "this fence is the Mac's" }, async (t) => {
+test("code an agent wrote cannot speak to the relay, even with the key of a run that goes on", async (t) => {
   const { relay, heard } = await stand(t), key = relay.open("a").env.GH_TOKEN, cwd = temp(t);
   const code = `require("http").get({ socketPath: ${JSON.stringify(relay.socket)}, path: "/user", headers: { host: "api.github.com", authorization: "token ${key}" } }, (r) => (console.log("got", r.statusCode), r.destroy())).on("error", (e) => console.log("error", e.code))`;
   assert.match((await run("node", ["-e", code], { cwd })).out, /got 200/, "without the fence it can, so this test looks in the right place");
-  for (const network of [false, true]) assert.match((await run(...guarded("node", ["-e", code], cwd, network), { cwd })).out, /error EPERM/);
-  assert.match((await run(...guarded("cat", [join(dirname(relay.socket), "config.yml")], cwd), { cwd })).out, /not permitted/);
+  for (const network of [false, true]) assert.match((await run(...guarded("node", ["-e", code], cwd, network), { cwd })).out, process.platform === "darwin" ? /error EPERM/ : /error ENOENT/);
+  assert.match((await run(...guarded("cat", [join(dirname(relay.socket), "config.yml")], cwd), { cwd })).out, /not permitted|no such file/i);
   assert.equal(heard.length, 1);
 });
 
@@ -143,7 +143,7 @@ curl -s -m 5 -o /dev/null https://example.com && echo "OPEN example.com"
 curl -s -m 5 -o /dev/null https://api.github.com && echo "OPEN api.github.com"
 echo looked`;
 
-describe("in the real fence", { concurrency: true }, () => MODES.forEach((mode) => void test(`${mode} reads and pushes with gh and git, and the sign-in shows nowhere`, { skip: !(hasClaude && hasGh) && "claude or gh is not installed here" }, async (t) => {
+describe("in the real fence", { concurrency: true }, () => MODES.forEach((mode) => void test(`${mode} reads and pushes with gh and git, and the sign-in shows nowhere`, { skip: process.platform !== "darwin" ? "Claude Code opens no single socket on Linux, so agents have no GitHub there" : !(hasClaude && hasGh) && "claude or gh is not installed here" }, async (t) => {
   const { relay, heard, bare } = await stand(t), cwd = temp(t), { env } = relay.open("s/a#1");
   // In the fence's own temp folder, since only a builder may write where it works, and there not to a repo's hooks.
   const { said, all } = await inFence(args(mode, relay, cwd), cwd, { ...cleanEnv(), ...env }, `cd "$TMPDIR" && D=$(mktemp -d "$PWD/hub.XXXX") && cd "$D"${LOOK}\nrm -rf "$D"`);

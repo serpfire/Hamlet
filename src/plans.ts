@@ -1,11 +1,12 @@
-// How Claude and Codex are signed in to on this Mac, and how much of a plan is left. Hamlet uses the sign-in that each command already
+// How Claude and Codex are signed in to on this machine, and how much of a plan is left. Hamlet uses the sign-in that each command already
 // has. It never signs anyone in, reads or keeps a sign-in, or changes from one account to another. Claude can also be
-// paid for by an API key from the keychain: `apiKeys` in harness.json turns that on.
-import { execFileSync, spawn } from "node:child_process";
+// paid for by an API key that is kept for it (keys.ts): `apiKeys` in harness.json turns that on.
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { Refused, type Engine } from "./engine.ts";
 import { cleanEnv, run } from "./exec.ts";
+import { ANTHROPIC, howToKeep, keyNamed } from "./keys.ts";
 import type { Project } from "./project.ts";
 import type { Store } from "./store.ts";
 
@@ -20,8 +21,6 @@ type Reading = Pick<PlanView, "signedIn" | "tier" | "levels" | "note"> & Readonl
 const PROVIDERS: readonly string[] = ["claude", "codex"];
 const EVERY_MS = 5 * 60_000;
 export const MAIN = "main";
-/** The keychain item that holds the Anthropic API key. */
-export const KEYCHAIN = "hamlet-anthropic-api-key";
 
 /** A conversation belongs to the sign-in it was held on, by the name that sign-in goes by here. */
 const sessionKey = (store: Store, provider: string, attempt: string): string => `${attempt}@${store.plan(provider)}`;
@@ -47,15 +46,6 @@ export function codexLevels(reply: any): Level[] {
   });
 }
 
-/** The API key in this Mac's keychain, or null when it holds none. */
-export function keyFromKeychain(): string | null {
-  try {
-    return execFileSync("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim() || null;
-  } catch {
-    return null; // Said to the owner by whoever asks: the key is missing, and what to run.
-  }
-}
-
 export class Plans {
   private readonly engine: Engine;
   private readonly keyed: ReadonlySet<string>;
@@ -64,7 +54,7 @@ export class Plans {
   private readonly key: () => string | null;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(engine: Engine, project: Pick<Project, "room" | "rules" | "apiKeys">, key: () => string | null = keyFromKeychain) {
+  constructor(engine: Engine, project: Pick<Project, "room" | "rules" | "apiKeys">, key: () => string | null = () => keyNamed(ANTHROPIC)) {
     this.engine = engine;
     this.key = key;
     this.keyed = new Set(project.apiKeys);
@@ -77,18 +67,20 @@ export class Plans {
     if (!this.providers.includes(provider) || name !== MAIN) throw new Refused([`there is no ${provider} sign-in called ${name}`]);
   }
 
-  /** What a provider's command is started with. With a key, Claude Code keeps it from every command an agent runs. A missing key
+  /** What a provider's command is started with. With a key, Claude Code keeps it from every command an agent runs: by this variable on
+      a Mac, and by the fence's own settings (claude.ts) on Linux, where the variable also puts empty lock files in the worktree and
+      shuts package.json. A missing key
       stops the work: falling back on the plan would spend what the owner chose not to. */
   envNow(provider: string): Record<string, string> {
     if (provider !== "claude" || !this.keyed.has("claude")) return cleanEnv(this.width);
     const key = this.key();
-    if (key === null) throw new Error(`the keychain holds no Anthropic API key. Run this in a terminal: ${this.signIn("claude")}`);
-    return cleanEnv({ ...this.width, ANTHROPIC_API_KEY: key, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" });
+    if (key === null) throw new Error(`no Anthropic API key is kept on this machine. Run this in a terminal: ${this.signIn("claude")}`);
+    return cleanEnv({ ...this.width, ANTHROPIC_API_KEY: key, ...(process.platform === "linux" ? {} : { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }) });
   }
 
-  /** The line the owner runs once in a terminal. What is typed there stays between the owner, the provider and the keychain. */
+  /** The line the owner runs once in a terminal. What is typed there stays between the owner, the provider and where the key is kept. */
   private signIn(provider: string): string {
-    if (this.keyed.has(provider)) return `security add-generic-password -U -s ${KEYCHAIN} -a "$USER" -w`;
+    if (this.keyed.has(provider)) return howToKeep(ANTHROPIC);
     return provider === "claude" ? "claude auth login" : "codex login";
   }
 

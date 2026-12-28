@@ -11,13 +11,13 @@ Hamlet is a start to build on. This page says what you can change, and has promp
 | Other colors | [Pick a theme or make one](#change-the-colors) | No |
 | Agents that know your rules | [Meet the agents](8-meet-the-agents.md#tell-an-agent-something) | No |
 | Reviews for one more thing, such as accessibility | [Add a reviewer](8-meet-the-agents.md#add-a-reviewer) | No |
-| Hamlet on your laptop, working on another Mac | [More than one Mac](#more-than-one-mac) | No |
+| Hamlet on your laptop, working on another computer | [More than one computer](#more-than-one-computer) | No |
 | Two projects at once | [Start each on its own port](#two-projects-at-once) | No |
 | Agents that can look up your data | [Give them a lookup](#let-agents-look-something-up) | A small script |
 | A message when it needs you | [Prompt](#tell-me-when-it-needs-me) | Yes |
 | Tasks from Linear, Jira or Trello | [Prompt](#take-tasks-from-somewhere-else) | Yes |
 | Another coding agent | [Prompt](#add-another-coding-agent) | Yes |
-| Tests on a second Mac | [Prompt](#run-tests-on-a-second-mac) | Yes |
+| Tests on a second computer | [Prompt](#run-tests-on-a-second-computer) | Yes |
 
 ## How to use the prompts
 
@@ -35,7 +35,7 @@ The prompts are starting points and have not each been tried. Read what comes ba
 
 ## Change the colors
 
-On **Settings**, under **Theme**, pick one of five: Navy, Graphite, Daylight, Paper or High contrast. **Match this computer** changes between Navy and Daylight with your Mac's light and dark setting.
+On **Settings**, under **Theme**, pick one of five: Navy, Graphite, Daylight, Paper or High contrast. **Match this computer** changes between Navy and Daylight with your system's light and dark setting.
 
 ![Today in four themes: Graphite, Daylight, Paper and High contrast](images/themes.png)
 
@@ -83,72 +83,85 @@ The name in quotes becomes the button. The other shades are made from these. The
 
 </details>
 
-## More than one Mac
+## More than one computer
+
+They can be of different kinds, such as a Windows laptop and a Mac. **Nobody has tried the steps in this part yet.** They come from reading the code and the makers' own pages, so tell us [where they are wrong](https://github.com/serpfire/hamlet-run/issues).
 
 | You want to | Today |
 |---|---|
-| Use Hamlet from a laptop while a desktop does the work | **Works.** See below |
-| Run Hamlet on two Macs, on different projects | **Works.** Install it on each |
-| Run Hamlet on two Macs, on the same project | **Works, with care.** See below |
-| Have one Hamlet send its tests to a second Mac | **Not in this version.** [Prompt](#run-tests-on-a-second-mac) |
-| Have one Hamlet run agents on several Macs | **No.** Agents always work on the Mac that Hamlet runs on |
+| Use Hamlet from a laptop while a desktop does the work | **Should work.** See below |
+| Run Hamlet on two computers, on different projects | **Works.** Install it on each |
+| Run Hamlet on two computers, on the same project | **Should work, with care.** See below |
+| Have one Hamlet send its tests to a second computer | **Not in this version.** [Prompt](#run-tests-on-a-second-computer) |
+| Have one Hamlet run agents on several computers | **No.** Agents always work on the one that Hamlet runs on |
 
 ### Use it from another machine
 
-Hamlet answers only on the Mac it runs on, so the other machine needs a private way in. Never open the port on your router.
+Hamlet answers only on the computer it runs on, so the other one needs a private way in. Never open the port on your router.
 
-1. On the Mac that runs Hamlet, turn on **System Settings > General > Sharing > Remote Login**. Let only your own user in, and turn it off when you no longer need it.
+1. Let the computer that runs Hamlet take SSH connections, and turn that off when you no longer need it:
+   - **Mac:** turn on **System Settings > General > Sharing > Remote Login**, for your own user only.
+   - **Ubuntu or Debian:** `sudo apt install openssh-server`. To turn it off: `sudo systemctl disable --now ssh.socket ssh`
+   - **Windows:** Hamlet is inside WSL2, which other machines do not reach by themselves. Use Tailscale, below, installed inside your Linux.
 2. In its `harness.json`, add `ports` to the `preview` you have, and start Hamlet again. Keep your own `run` and `paths`:
 
    ```json
    "preview": { "run": "npm run dev -- --port PORT --strictPort", "paths": ["src/**"], "ports": [7401, 7402, 7403] }
    ```
 
-3. On the laptop, run this and leave it open. `YOU` is your user name on the Mac, and `YOUR-MAC.local` is the name that the Remote Login page shows. If you start Hamlet with another `PORT`, put that number in place of both 7340s:
+3. On the laptop, run this and leave it open. It is the same on a Mac, on Linux and in PowerShell. `YOU` is your user name on the computer that runs Hamlet, and `HOST` its name or address: the Remote Login page shows it on a Mac, and `hostname -I` on Linux. If you start Hamlet with another `PORT`, put that number in place of both 7340s:
 
    ```sh
-   ssh -L 7340:127.0.0.1:7340 -L 7401:127.0.0.1:7401 -L 7402:127.0.0.1:7402 -L 7403:127.0.0.1:7403 YOU@YOUR-MAC.local
+   ssh -L 7340:127.0.0.1:7340 -L 7401:127.0.0.1:7401 -L 7402:127.0.0.1:7402 -L 7403:127.0.0.1:7403 YOU@HOST
    ```
 
 4. In a second terminal on the laptop, open the link. `NAME` is the `name` in your `harness.json`:
 
    ```sh
-   open "$(ssh YOU@YOUR-MAC.local 'cat ~/.harness/NAME.url')"
+   open "$(ssh YOU@HOST 'cat ~/.harness/NAME.url')"
    ```
 
-   It may ask for the Mac's password again. The link holds the key to your Hamlet, so never send it in a message or an email.
+   On Linux, write `xdg-open` in place of `open`. In PowerShell:
 
-The page works as it does at home. Only as many previews as you named ports stay open at once. Keep the Mac awake: when it sleeps, the work stops.
+   ```powershell
+   Start-Process (ssh YOU@HOST 'cat ~/.harness/NAME.url')
+   ```
+
+   It may ask for the password again. The link holds the key to your Hamlet, so never send it in a message or an email.
+
+The page works as it does at home. Only as many previews as you named ports stay open at once. Keep the computer that runs Hamlet awake: when it sleeps, the work stops.
 
 <details>
 <summary>From a phone, or away from home</summary>
 
-A private network such as [Tailscale](https://tailscale.com/docs/reference/tailscale-cli/serve) gives your own devices a way in without opening anything to the internet. On the Mac that runs Hamlet, once for its port and once for each preview port:
+A private network such as [Tailscale](https://tailscale.com/docs/reference/tailscale-cli/serve) gives your own devices a way in without opening anything to the internet. On the computer that runs Hamlet, once for its port and once for each preview port:
 
 ```sh
 tailscale serve --bg --https=7340 7340
 tailscale serve --bg --https=7401 7401
 ```
 
-Then open the link from `~/.harness/NAME.url` with `https://` and the Mac's Tailscale name in place of `http://127.0.0.1`. It holds your key, so do not send it in a message: AirDrop it to your own phone, or keep it in your password manager. Use `serve` and never `funnel`, which is open to everyone. Everybody on your Tailscale network can reach the page, though only someone with the key gets in.
+On Linux and in WSL2 these need `sudo`, unless you [let your own user do it](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission).
+
+Then open the link from `~/.harness/NAME.url` with `https://` and that computer's Tailscale name in place of `http://127.0.0.1`. It holds your key, so do not send it in a message: keep it in your password manager, or AirDrop it from a Mac to your own iPhone. Use `serve` and never `funnel`, which is open to everyone. Everybody on your Tailscale network can reach the page, though only someone with the key gets in.
 
 </details>
 
 <details>
-<summary>Two Macs on the same project</summary>
+<summary>Two computers on the same project</summary>
 
 Set the project up on each with `node src/setup.ts`. Each has its own agents, chat, Memory and queue, and they meet only at your Git remote. When one lands first, the other puts its changes on the new main and tests them again before it pushes.
 
-- **GitHub issues:** put `"issue"` in `sources` on one Mac only, or both may start the same one.
-- **Deploys:** let your host deploy from main, or put `deploys` on one Mac. That one deploys only after its own landings.
+- **GitHub issues:** put `"issue"` in `sources` on one of them only, or both may start the same one.
+- **Deploys:** let your host deploy from main, or put `deploys` on one of them. That one deploys only after its own landings.
 - **Work:** neither sees what the other is building, so give them different parts of the project.
-- **Plans:** two Macs with one Claude sign-in share its limits.
+- **Plans:** two computers with one Claude sign-in share its limits.
 
 </details>
 
 ### Two projects at once
 
-One Mac can run several. Give each its own terminal and port:
+One computer can run several. Give each its own terminal and port:
 
 ```sh
 ./start.sh ~/Hamlet/shop/harness.json
@@ -173,7 +186,8 @@ The question arrives as the last argument, and what the command prints is the an
 Write a read-only lookup for Hamlet that answers questions about MY POSTGRES ORDERS DATABASE. Read
 "lookups" in docs/5-settings.md and src/team.ts first. It gets one question as its last argument and prints
 at most 30 lines. It must be impossible to write with it: use a database user that can only read, and refuse
-anything but a single SELECT. Take the password from the keychain and never print it. Put the script in
+anything but a single SELECT. Take the password from the keychain, or on
+Linux from a file only I can read, and never print it. Put the script in
 ~/lookups, show me the lines for harness.json, and show me it refusing a DELETE.
 ```
 
@@ -182,7 +196,7 @@ anything but a single SELECT. Take the password from the keychain and never prin
 ### Tell me when it needs me
 
 ```text
-Write a small script that tells me when Hamlet needs me, with a NOTIFICATION ON THIS MAC. Do not change
+Write a small script that tells me when Hamlet needs me, with a NOTIFICATION ON THIS COMPUTER. Do not change
 Hamlet itself. Read src/needs.ts and the /api/state and /api/events routes in src/service.ts. The link with
 the key is in ~/.harness/NAME.url: send the key as the "harness" cookie, only to 127.0.0.1, and never print
 or log it. Tell me once about each new item in "needs", by its title, and go on after Hamlet restarts. Send
@@ -194,8 +208,8 @@ nothing about my code to any outside service. Show me it working on the practice
 ```text
 Let Hamlet take tasks from LINEAR, as it does from GitHub Issues. Read the Source interface in
 src/sources.ts, then src/issues.ts and its tests, which are the example to follow. Write one new file for the
-new source, and add its name wherever "issue" is allowed in src/project.ts. Read the API key from the macOS
-keychain. Treat the text of a task as untrusted, as issues are. Do not let Hamlet start these tasks by
+new source, and add its name wherever "issue" is allowed in src/project.ts. Keep the API key as src/keys.ts keeps
+the others. Treat the text of a task as untrusted, as issues are. Do not let Hamlet start these tasks by
 itself: only the ones I pick on the Work page. Test it against a stand-in, not my real account, run npm test,
 and add the setting to docs/5-settings.md.
 ```
@@ -210,18 +224,18 @@ answer in a fixed form, and use Hamlet's tools over MCP. Its commands must be he
 strict as the one in src/exec.ts: if that cannot be done, stop and tell me. Then plan it, and wait for my yes.
 ```
 
-### Run tests on a second Mac
+### Run tests on a second computer
 
 Half of this is in the code: `src/far.ts` sends a commit to another machine over SSH and waits for its answer. The program that answers there is missing, and the setting is refused.
 
 ```text
-Finish Hamlet's support for a second Mac that runs tests. src/far.ts is the half that asks. Read it, and how
-src/checks.ts uses it, then write src/far-end.ts, the half that answers on the other Mac: one JSON question a
+Finish Hamlet's support for a second computer that runs tests. src/far.ts is the half that asks. Read it, and how
+src/checks.ts uses it, then write src/far-end.ts, the half that answers on the other one: one JSON question a
 line on its input, and one answer line beginning with "hamlet:". It runs the command on a worktree of the
 commit it was sent, inside the sandbox from src/exec.ts, and stops when its input closes. Then let "far"
-through in src/project.ts. What lands must still be tested on this Mac, and when the other one sleeps the
-tests must run here instead. Test both ends on one Mac first, over ssh to localhost, and write down how to
-set up the second Mac, with an SSH key of its own that can run nothing there but this program.
+through in src/project.ts. What lands must still be tested on this computer, and when the other one sleeps the
+tests must run here instead. Test both ends on one computer first, over ssh to localhost, and write down how to
+set up the second one, with an SSH key of its own that can run nothing there but this program.
 ```
 
 ### Something else

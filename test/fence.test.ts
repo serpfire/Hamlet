@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -39,6 +39,17 @@ test("a command in the fence reads none of the sign-ins that a home folder holds
   assert.deepEqual(seen.trim().split("\n"), [join(home, "plain.txt")], "only the file that is no sign-in is read, which shows that the others were there to be read");
 });
 
+test("a sign-in is not read either where the owner moved Claude's or Codex's folder", (t) => {
+  const home = temp(t), work = join(home, "work"), env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, "c"), CODEX_HOME: join(home, "link") };
+  const files = ["c/.credentials.json", "c/.claude.json", "c/history.jsonl", "x/auth.json", "c/plain.txt"].map((f) => join(home, f));
+  mkdirSync(work);
+  for (const f of files) (mkdirSync(dirname(f), { recursive: true }), writeFileSync(f, "SEEN"));
+  symlinkSync(join(home, "x"), join(home, "link"));
+  const ask = `import { spawnSync } from "node:child_process"; import { guarded } from ${JSON.stringify(join(import.meta.dirname, "../src/exec.ts"))};
+    for (const f of JSON.parse(process.argv[1])) { const [c, a] = guarded("/bin/cat", [f], process.argv[2]); if (String(spawnSync(c, a).stdout) === "SEEN") console.log(f); }`;
+  assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", ask, JSON.stringify([...files, join(home, "link/auth.json")]), work], { encoding: "utf8", env }).trim(), join(home, "c/plain.txt"));
+});
+
 test("Git goes by the folder this service made, whatever a worktree says of its own", async (t) => {
   const { it, path, repo } = await rig(t);
   writeFileSync(join(path, "a.txt"), "two");
@@ -53,7 +64,7 @@ test("Git goes by the folder this service made, whatever a worktree says of its 
 test("a program that Git starts in a worktree is in the fence, and cannot change how Git works outside it", async (t) => {
   const { it, path, repo, dir } = await rig(t), out = join(dir, "outside.txt");
   // An alias stands for any program that Git could be made to start.
-  for (const at of [join(repo, ".git/config"), join(repo, ".git/hooks/pre-push")]) await assert.rejects(it.git(path, "-c", `alias.x=!echo bad >> "${at}"`, "x"), /not permitted/i, at);
+  for (const at of [join(repo, ".git/config"), join(repo, ".git/hooks/pre-push")]) await assert.rejects(it.git(path, "-c", `alias.x=!echo bad >> "${at}"`, "x"), /not permitted|read-only file system/i, at);
   assert.equal(readFileSync(join(repo, ".git/config"), "utf8").includes("bad"), false);
   assert.equal(existsSync(join(repo, ".git/hooks/pre-push")) || existsSync(out), false);
 });
@@ -71,7 +82,7 @@ test("a project's setup writes in its own worktree and nowhere else", async (t) 
   t.after(() => rmSync(out, { force: true }));
   writeFileSync(join(path, "setup.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync("made.txt", "x"); try { writeFileSync(${JSON.stringify(out)}, "x"); } catch (e) { writeFileSync("refused.txt", e.code); }`);
   assert.equal(await bench.setUp(path, never), null);
-  assert.deepEqual([existsSync(join(path, "made.txt")), readFileSync(join(path, "refused.txt"), "utf8"), existsSync(out)], [true, "EPERM", false], dir);
+  assert.deepEqual([existsSync(join(path, "made.txt")), readFileSync(join(path, "refused.txt"), "utf8"), existsSync(out)], [true, process.platform === "darwin" ? "EPERM" : "EROFS", false], dir);
 });
 
 test("what is open can hold a part that stays shut", (t) => {

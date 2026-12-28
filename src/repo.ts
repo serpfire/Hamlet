@@ -1,7 +1,7 @@
 // Git: one worktree per task, one commit per task, and the moves the land queue makes. Only this service commits or pushes.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { cleanEnv, guarded, run, type Ran } from "./exec.ts";
 import { Refused } from "./engine.ts";
@@ -70,6 +70,23 @@ export class Repo {
     const ran = await this.raw(cwd, args);
     if (ran.code !== 0) throw new GitError(`git ${args.join(" ")} (exit ${ran.code}): ${ran.out.trim().slice(-1500)}`);
     return ran.out.trimEnd();
+  }
+
+  /** While a command runs in Claude Code's fence on Linux, empty files that nobody may write stand where it may make none, such as .bashrc
+      and .mcp.json, and one that is cut off leaves them there. They are no part of the work. */
+  private async standIns(path: string): Promise<string[]> {
+    if (process.platform !== "linux") return [];
+    const stands = (f: string): boolean => {
+      const at = lstatSync(join(path, f), { throwIfNoEntry: false });
+      return at !== undefined && at.isFile() && at.size === 0 && (at.mode & 0o222) === 0;
+    };
+    return (await this.git(path, "ls-files", "-z", "--others", "--exclude-standard")).split("\0").filter((f) => f !== "" && stands(f));
+  }
+
+  /** Puts all that a worktree holds in its index. */
+  private async addAll(path: string): Promise<void> {
+    const kept = await this.standIns(path);
+    await this.git(path, "add", "--all", ...(kept.length > 0 ? ["--", ".", ...kept.map((f) => `:(exclude,literal)${f}`)] : []));
   }
 
   private get upstream(): string {
@@ -172,7 +189,7 @@ export class Repo {
     if (ran.code !== 0 && lines(await this.git(path, "diff", "--name-only", "--diff-filter=U")).length === 0) {
       throw new GitError(`git cherry-pick --no-commit ${sha}: ${ran.out.trim().slice(-1500)}`);
     }
-    await this.git(path, "add", "--all");
+    await this.addAll(path);
     return { path, base, fits: ran.code === 0 };
   }
 
@@ -191,9 +208,14 @@ export class Repo {
 
   /** Applies one commit. The files that conflict when it does, with the tree put back. A commit already there changes nothing. */
   private async pick(cwd: string, sha: string): Promise<true | string[]> {
-    const ran = await this.raw(cwd, ["cherry-pick", "--allow-empty", "--empty=drop", sha]);
+    const ran = await this.raw(cwd, ["cherry-pick", "--allow-empty", sha]);
     if (ran.code === 0) return true;
     const files = lines(await this.git(cwd, "diff", "--name-only", "--diff-filter=U"));
+    // Git stops at a commit that is there already. `--empty=drop` passes over it, but only from Git 2.45, which many Linux systems do not have.
+    if (files.length === 0 && (await this.raw(cwd, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"])).code === 0 && (await this.raw(cwd, ["diff", "--cached", "--quiet", "HEAD"])).code === 0) {
+      await this.git(cwd, "cherry-pick", "--skip");
+      return true;
+    }
     if (files.length === 0) throw new GitError(`git cherry-pick ${sha}: ${ran.out.trim().slice(-1500)}`);
     await this.git(cwd, "cherry-pick", "--abort");
     return files;
@@ -202,7 +224,7 @@ export class Repo {
   /** Every file the task changed that it was not given. */
   async strays(task: string, base: string, files: readonly string[]): Promise<string[]> {
     const path = this.tree(task);
-    await this.git(path, "add", "--all");
+    await this.addAll(path);
     const changed = lines(await this.git(path, "diff", "--cached", "--name-only", "--no-renames", base));
     return changed.filter((c) => !files.some((f) => pathsOverlap(f, c)));
   }
@@ -210,7 +232,7 @@ export class Repo {
   /** The task's work as one commit on its base, or null when it changed nothing. */
   async seal(task: string, base: string, message: string): Promise<string | null> {
     const path = this.tree(task);
-    await this.git(path, "add", "--all");
+    await this.addAll(path);
     const tree = await this.git(path, "write-tree");
     if (tree === (await this.git(path, "rev-parse", `${base}^{tree}`))) return null;
     const sha = await this.git(path, "commit-tree", tree, "-p", base, "-m", message);
@@ -221,13 +243,13 @@ export class Repo {
 
   /** The id of exactly what is in the task's worktree now. */
   async snapshot(task: string): Promise<string> {
-    await this.git(this.tree(task), "add", "--all");
+    await this.addAll(this.tree(task));
     return this.git(this.tree(task), "write-tree");
   }
 
   /** Makes the worktree hold exactly what a snapshot held. */
   async restore(task: string, tree: string): Promise<void> {
-    await this.git(this.tree(task), "add", "--all");
+    await this.addAll(this.tree(task));
     await this.git(this.tree(task), "read-tree", "--reset", "-u", tree);
   }
 
@@ -482,7 +504,7 @@ export class Repo {
     const { path } = await this.open(task, []);
     const ran = await this.raw(path, ["merge", "--squash", "--no-commit", mine]);
     if (ran.code !== 0 && lines(await this.git(path, "diff", "--name-only", "--diff-filter=U")).length === 0) throw new GitError(`git merge --squash ${ref}: ${ran.out.trim().slice(-1500)}`);
-    await this.git(path, "add", "--all");
+    await this.addAll(path);
   }
 
   /** What a commit says of itself, or all of them after `from` up to it, oldest first. */
@@ -595,7 +617,7 @@ export class Repo {
     if (!existsSync(join(path, ".git"))) return [];
     const base = await this.git(path, "rev-parse", `refs/harness/base/${slug(task)}`);
     const known = await this.git(path, "diff", "--no-color", "--no-ext-diff", "--no-renames", base);
-    const fresh = lines(await this.git(path, "ls-files", "--others", "--exclude-standard"));
+    const kept = new Set(await this.standIns(path)), fresh = lines(await this.git(path, "ls-files", "--others", "--exclude-standard")).filter((f) => !kept.has(f));
     const added = await Promise.all(fresh.map((f) => this.raw(path, ["diff", "--no-color", "--no-index", "--", "/dev/null", f])));
     return this.files([known, ...added.map((a) => a.out.trimEnd())].filter((p) => p !== "").join("\n"));
   }

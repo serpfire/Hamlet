@@ -94,7 +94,7 @@ decides itself, and tells you.
 | **Work** | Your GitHub issues and pull requests, and what comes first |
 | **Swarms** | Each request as a graph of tasks. Click a task to see its change, its checks and its pictures |
 | **Land queue** | What is about to land, in which batch, and what landed before |
-| **Agents** | Every session on your Mac. Open one to watch it live, or stop it |
+| **Agents** | Every session on your computer. Open one to watch it live, or stop it |
 | **Numbers** | How long each step takes, and where the time goes |
 | **Progress** | Whether Hamlet itself gets better at your project |
 | **Memory** | What every agent is told about your project |

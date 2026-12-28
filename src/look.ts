@@ -9,8 +9,9 @@ import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type Request } from "playwright-core";
 import { Bench } from "./bench.ts";
+import { bridge, type Bridge } from "./bridge.ts";
 import { Refused, type Engine } from "./engine.ts";
-import { cleanEnv, guarded } from "./exec.ts";
+import { cleanEnv, guarded, scratch } from "./exec.ts";
 import { showsOn } from "./ports.ts";
 import { commandWords, type Project } from "./project.ts";
 import { processes } from "./processes.ts";
@@ -39,7 +40,7 @@ export type Drawn = Readonly<{ png: Buffer; same: boolean; off: number; lost: nu
 /** A drawing and where it sat in that window. */
 export type Laid = Readonly<{ png: Buffer; x: number; y: number; w: number; h: number }>;
 type Preview = NonNullable<Project["preview"]>;
-type Server = Readonly<{ child: ChildProcess; port: number; packages: string; said: () => string }>;
+type Server = Readonly<{ child: ChildProcess; port: number; packages: string; said: () => string; answers: () => Promise<boolean> }>;
 
 const MOST = 6;
 const IDLE_MS = 30 * 60_000;
@@ -114,14 +115,15 @@ function measure(minText: number): { blank: boolean; problems: string[]; blocks:
 }
 
 /** Whether anything listens there. It asks for ten seconds, since a dev server that restarts itself is away for a moment. */
-async function answers(port: number, tries = 40): Promise<boolean> {
-  const open = await new Promise<boolean>((resolve) => {
-    const socket = connect(port, "127.0.0.1", () => (socket.destroy(), resolve(true))).once("error", () => resolve(false));
-  });
+async function answers(asked: () => Promise<boolean>, tries = 40): Promise<boolean> {
+  const open = await asked();
   if (open || tries <= 1) return open;
   await new Promise((r) => setTimeout(r, 250));
-  return answers(port, tries - 1);
+  return answers(asked, tries - 1);
 }
+const listens = (port: number) => (): Promise<boolean> => new Promise((resolve) => {
+  const socket = connect(port, "127.0.0.1", () => (socket.destroy(), resolve(true))).once("error", () => resolve(false));
+});
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -130,6 +132,12 @@ const freePort = (): Promise<number> =>
       probe.close(() => resolve(port));
     });
   });
+
+/** Which browser takes the pictures. Chrome does, and on Linux, where it is often not there, one made from the same code. */
+export function browserAt(named?: string | null, has: (at: string) => boolean = existsSync): Readonly<{ executablePath: string } | { channel: string }> {
+  const other = process.platform !== "linux" || has("/opt/google/chrome/chrome") ? undefined : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge", "/usr/bin/brave-browser", "/snap/bin/chromium"].find(has);
+  return named ? { executablePath: named } : other ? { executablePath: other } : { channel: "chrome" };
+}
 
 type Asked = Readonly<{ what: string; at: number; end: number | null }>;
 
@@ -245,7 +253,7 @@ export class Looks {
   }
 
   private open(): Promise<Browser> {
-    this.browser ??= chromium.launch(this.preview.browser ? { executablePath: this.preview.browser } : { channel: "chrome" }).catch((error: Error) => {
+    this.browser ??= chromium.launch(browserAt(this.preview.browser)).catch((error: Error) => {
       this.browser = null;
       throw error;
     });
@@ -289,7 +297,7 @@ export class Looks {
     const known = this.servers.get(task);
     if (known) {
       const server = await known;
-      if ((await answers(server.port)) && server.packages === this.packages(task)) return server;
+      if ((await answers(server.answers)) && server.packages === this.packages(task)) return server;
       // Another look may have replaced it while this one was asking.
       if (this.servers.get(task) !== known) return this.server(task);
       this.servers.delete(task);
@@ -311,6 +319,19 @@ export class Looks {
     return existsSync(shared) ? readFileSync(shared, "utf8") : String(statSync(at, { throwIfNoEntry: false })?.ino ?? "none");
   }
 
+  /** The way to a dev server that Linux's fence gives a network of its own, or null where it shares this machine's. */
+  private async across(port: number): Promise<Bridge | null> {
+    if (process.platform !== "linux" || this.preview.network) return null;
+    const temp = scratch();
+    try {
+      const way = await bridge(temp.path, port);
+      return { ...way, close: () => (way.close(), temp.drop()) };
+    } catch (error) {
+      temp.drop();
+      throw error;
+    }
+  }
+
   private async startServer(task: string): Promise<Server> {
     // A worktree made again, as when the owner's answer sends a change back, has no packages yet.
     await this.repo.whole(task);
@@ -320,14 +341,16 @@ export class Looks {
     const [program, ...args] = commandWords(this.preview.run.replaceAll("PORT", String(port)));
     const cwd = join(this.repo.tree(task), this.preview.folder);
     // It runs the agent's code, so it is fenced as the agent's tests are.
-    const [command, all] = guarded(program, args, this.repo.tree(task), this.preview.network);
+    const across = await this.across(port), [first, ...rest] = across?.wrap([program, ...args]) ?? [program, ...args];
+    const [command, all] = guarded(first, rest, this.repo.tree(task), this.preview.network, across ? [across.folder] : [], across ? [across.folder] : []);
     const child = processes.start(command, all, { cwd, env: cleanEnv({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] }, { what: "Dev server for its screens", ref: task }) as ChildProcessByStdio<null, Readable, Readable>;
     let said = "";
     let over = false;
     [child.stdout, child.stderr].forEach((s) => s.on("data", (d) => (said = (said + d).slice(-4000))));
     child.on("error", (error) => ((over = true), (said += error.message)));
-    child.on("close", () => (over = true));
-    const server = { child, port, packages, said: () => said };
+    child.on("close", () => ((over = true), across?.close()));
+    child.on("error", () => across?.close());
+    const server = { child, port, packages, said: () => said, answers: across?.answers ?? listens(port) };
     for (let tries = 0; tries < 240; tries += 1) {
       // Its worktree was taken from under it as it started.
       if (over && this.repo.unmade(task)) return this.startServer(task);

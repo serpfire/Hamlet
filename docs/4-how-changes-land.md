@@ -103,7 +103,7 @@ When a test fails, Hamlet can run that file again by itself to see whether the f
 <summary>What it does with the answer</summary>
 
 A file that fails again is a real failure. For one that passes alone, a model is asked how likely it is that the change is at fault. That needs an
-[OpenRouter key](6-safety-and-cost.md#what-leaves-your-mac). Without the key, the failure counts as real.
+[OpenRouter key](6-safety-and-cost.md#what-leaves-your-computer). Without the key, the failure counts as real.
 
 </details>
 

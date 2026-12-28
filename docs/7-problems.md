@@ -8,8 +8,12 @@ Ask first: write "What is stuck, and why?" in the chat. Hamlet looks at everythi
 
 | It says | Do this |
 |---|---|
-| `Hamlet needs Node 24 or later` | Install it from [nodejs.org](https://nodejs.org) |
+| `Hamlet needs Node 24.2 or later` | Install it from [nodejs.org](https://nodejs.org) |
+| `Hamlet needs Git 2.40 or later` | [Update Git](https://git-scm.com/downloads). Ubuntu 22.04 and Debian 12 have an older one |
 | `Hamlet needs claude` | [Install Claude Code](https://code.claude.com/docs/en/setup) |
+| `Hamlet needs bwrap` or `socat` | Linux and WSL2: [install both](10-linux-and-windows.md#linux) |
+| `The fence … cannot start` | Ubuntu: [allow it once](10-linux-and-windows.md#when-it-does-not-start) |
+| `Hamlet needs WSL2` | Windows: [change your Linux to version 2](10-linux-and-windows.md#when-it-does-not-start) |
 | `… is not a setting` | Fix that name in `harness.json`. [All of them](5-settings.md) |
 | `… is not a Git repository` | Give the setup a folder that holds a Git repository |
 | `it has no remote called origin` | Add one: Hamlet lands by pushing there |
@@ -19,7 +23,7 @@ Ask first: write "What is stuck, and why?" in the chat. Hamlet looks at everythi
 
 | You see | Why | Do this |
 |---|---|---|
-| "New tasks wait: this machine is at the edge…" | Your Mac is busy or low on memory | Wait, or close something. [Let it take more](#my-mac-is-slow-or-nothing-starts) |
+| "New tasks wait: this machine is at the edge…" | Your computer is busy or low on memory | Wait, or close something. [Let it take more](#my-computer-is-slow-or-nothing-starts) |
 | "Nobody is signed in" | Claude Code has no sign-in | Run the line it shows, then press **Start** |
 | "…has run out until…" | Your plan's limit is reached | It goes on by itself at that time |
 | "You paused all new work" | You did, on **Settings** | Press **Start new work again** |
@@ -39,21 +43,21 @@ Open it and read why, under its name. Three usual reasons:
 - It landed: open it and press **Undo this change**.
 - It keeps doing it: write "from now on, …", so that every agent is told.
 
-<details id="my-mac-is-slow-or-nothing-starts">
-<summary>My Mac is slow, or nothing starts</summary>
+<details id="my-computer-is-slow-or-nothing-starts">
+<summary>My computer is slow, or nothing starts</summary>
 
-Hamlet starts work only while your Mac has room: below a set load, and with a quarter of its memory free. Move the line in `harness.json`:
+Hamlet starts work only while your computer has room: below a set load, and with a quarter of its memory free. Move the line in `harness.json`:
 
 ```json
 "room": { "loadPerCore": 2, "freeMemory": 0.15 }
 ```
 
-The usual load is `1.2` a core. Higher lets more run at once and makes your Mac slower. To go the other way, set fewer **Agents at once** on **Settings**, under **More**.
+The usual load is `1.2` a core. Higher lets more run at once and makes your computer slower. To go the other way, set fewer **Agents at once** on **Settings**, under **More**.
 
 </details>
 
 <details id="spotlight-or-fseventsd-is-busy">
-<summary>Spotlight or fseventsd uses a lot of processor or memory</summary>
+<summary>Mac: Spotlight or fseventsd uses a lot of processor or memory</summary>
 
 Agents and their tests write and delete many files, and macOS follows each one. In Activity Monitor you may see `mds_stores` and `mdworker`, which are Spotlight, or `fseventsd`, which notes every file change on your Mac.
 
@@ -78,6 +82,8 @@ Open the link that `./start.sh` opened. It is kept in `~/.harness/<name>.url`:
 open "$(cat ~/.harness/<name>.url)"
 ```
 
+`open` is for a Mac. On Linux use `xdg-open` in its place. In WSL2, run `cat ~/.harness/<name>.url` and open what it prints in your browser on Windows, with `localhost` in place of `127.0.0.1`.
+
 </details>
 
 <details>
@@ -88,7 +94,7 @@ Commands have no internet, apart from `setup`. Put what a project needs in `setu
 </details>
 
 <details>
-<summary>I closed the terminal, or my Mac restarted</summary>
+<summary>I closed the terminal, or my computer restarted</summary>
 
 Start it again with the same command. It picks up where it was, and runs again what was cut off.
 
@@ -109,7 +115,7 @@ git pull
 <details>
 <summary>Remove Hamlet</summary>
 
-Stop it, then delete the folder you downloaded, `~/Hamlet` and `~/.harness`. If you added keys, delete them too:
+Stop it, then delete the folder you downloaded, `~/Hamlet` and `~/.harness`. On Linux and in WSL2 your API keys go with them. On a Mac, delete those you added:
 
 ```sh
 security delete-generic-password -s hamlet-anthropic-api-key

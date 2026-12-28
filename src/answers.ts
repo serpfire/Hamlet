@@ -89,7 +89,7 @@ export function entries(store: Store, extra?: string): Entry[] {
 const README = `# Every question Hamlet has asked the owner
 
 \`${LOG}\` has one JSON object a line, oldest first. Hamlet builds it whole from its database within seconds of a question being
-asked, answered or withdrawn, so do not edit it. Both files are private to this Mac's user and belong in no repo.
+asked, answered or withdrawn, so do not edit it. Both files are private to this machine's user and belong in no repo.
 
 | Field | What it is |
 |---|---|

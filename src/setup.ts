@@ -1,4 +1,4 @@
-// node src/setup.ts <a Git repository on this Mac>: makes the folder Hamlet works in for that project, with its own clone and a first
+// node src/setup.ts <a Git repository on this machine>: makes the folder Hamlet works in for that project, with its own clone and a first
 // harness.json. It changes nothing in the repository it is given, and nothing that is there already.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,7 +32,7 @@ export function firstSettings(name: string, repo: string, has: Readonly<{ codex:
 if (import.meta.main) {
   const given = process.argv[2];
   const stop = (why: string): never => (console.error(why), process.exit(1));
-  if (!given) stop("usage: node src/setup.ts <a Git repository on this Mac>");
+  if (!given) stop("usage: node src/setup.ts <a Git repository on this machine>");
   const from = ask("git", ["rev-parse", "--show-toplevel"], resolve(given)) ?? stop(`${given} is not a Git repository`);
   const origin = ask("git", ["remote", "get-url", "origin"], from) ?? stop("it has no remote called origin, and Hamlet lands its work by pushing there");
   const name = basename(from).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "project", home = join(homedir(), "Hamlet", name);

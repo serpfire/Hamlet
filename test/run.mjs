@@ -3,10 +3,13 @@
 // so a busy machine fails nothing. `npm test -- <files and node's own test options>` runs some, and `--write` lowers the list.
 import { spawnSync } from "node:child_process";
 import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { over } from "../src/times.ts";
 
+// On Linux the fence gives what runs in it a /tmp of its own, so the repositories that tests make have to stand elsewhere.
+const away = process.platform === "linux" && tmpdir().startsWith("/tmp") ? mkdtempSync(join(homedir(), ".hamlet-test-")) : null;
+if (away) process.env.TMPDIR = away;
 const LIMITS = join(import.meta.dirname, "limits.json"), limits = JSON.parse(readFileSync(LIMITS, "utf8"));
 const args = process.argv.slice(2).filter((a) => a !== "--write"), folder = mkdtempSync(join(tmpdir(), "times-"));
 const named = args.filter((a) => /\.test\.\w+$/.test(a)), options = args.filter((a) => !named.includes(a));
@@ -27,5 +30,5 @@ if (all.status === 0 && process.argv.includes("--write")) {
   const left = Object.entries(limits.slow).map(([f, was]) => [f, Math.min(was, Math.round((all.times[f] ?? was * 1000) / 100) / 10)]).filter(([, now]) => now > limits.limitSeconds);
   writeFileSync(LIMITS, `${JSON.stringify({ ...limits, slow: Object.fromEntries(left) }, null, 2)}\n`);
 }
-rmSync(folder, { recursive: true, force: true });
+for (const f of [folder, away]) if (f) rmSync(f, { recursive: true, force: true, maxRetries: 5 });
 process.exitCode = all.status !== 0 ? all.status : still.length > 0 ? 1 : 0;

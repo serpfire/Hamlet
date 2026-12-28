@@ -2,13 +2,14 @@
 // headless session on a screen, so each is kept here with what it is for, can be watched and closed, and takes
 // everything it started with it when it ends. One that outlives a crash of the harness is found and closed at the start.
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import * as linux from "./linux.ts";
 import type { Store } from "./store.ts";
 
 /** `what` it is, in plain words, and `ref`, the task attempt or batch it works for. */
 export type About = Readonly<{ what: string; ref: string; model?: string }>;
 export type Session = About & Readonly<{ pid: number; since: number; heard: number; context: number | null; memory: number; cpu: number }>;
 type Kept = { about: About; since: number; heard: number; context: number | null; under: Map<number, string>; memory: number; cpu: number; busy: number };
-type Seen = Readonly<{ pid: number; parent: number; group: number; memory: number; cpu: number; started: string }>;
+type Seen = linux.Seen;
 
 /** Where the programs of a check come from: the packages all worktrees share, and the folder that holds each check's temp files. */
 type Checked = Readonly<{ packages: string; temp: string }>;
@@ -17,6 +18,7 @@ const GRACE_MS = 3000;
 
 /** Every process on this machine now. */
 function look(): Promise<Seen[]> {
+  if (process.platform === "linux") return new Promise((resolve) => resolve(linux.look()));
   return new Promise((resolve, reject) => execFile("/bin/ps", ["-Axo", "pid=,ppid=,pgid=,rss=,pcpu=,lstart="], { maxBuffer: 20_000_000 }, (error, out) => {
     if (error) return reject(error);
     resolve(out.split("\n").flatMap((l) => {
@@ -29,6 +31,7 @@ function look(): Promise<Seen[]> {
 /** Programs that live inside this harness's own worktrees and have lost their parent: nobody but a run of ours starts those,
     and a test server that made a group of its own outlives a restart. */
 function runFrom(trees: string): Promise<number[]> {
+  if (process.platform === "linux") return new Promise((resolve) => resolve(linux.orphans().filter((p) => p.command.startsWith(`${trees}/`)).map((p) => p.pid)));
   return new Promise((resolve, reject) => execFile("/bin/ps", ["-Axo", "pid=,ppid=,command="], { maxBuffer: 50_000_000 }, (error, out) => {
     if (error) return reject(error);
     resolve(out.split("\n").flatMap((l) => {
@@ -51,12 +54,14 @@ function under(pid: number, all: readonly Seen[]): Seen[] {
 /** Test servers of the shared `packages` that have lost their parent and that a check of this harness started. Only a check
     gets a temp folder of its own in `temp`, and what it starts inherits that: an agent, a preview and the owner have another. */
 function serversLeft({ packages, temp }: Checked): Promise<number[]> {
+  const server = (command: string): boolean => command.startsWith(`${packages}/`) && /^\/\S+\/workerd(\s|$)/.test(command.slice(packages.length));
+  if (process.platform === "linux") return new Promise((resolve) => resolve(linux.orphans().filter((p) => server(p.command) && linux.variable(p.pid, "TMPDIR")?.startsWith(`${temp}/r-`)).map((p) => p.pid)));
   const orphans = (flags: readonly string[]): Promise<{ pid: number; rest: string }[]> => new Promise((resolve, reject) => execFile("/bin/ps", [...flags], { maxBuffer: 50_000_000 }, (error, out) => {
     // It ends with 1 and says nothing when none of the numbers it was asked about is there any more.
     if (error && !(error.code === 1 && out === "")) return reject(error);
     resolve(out.split("\n").flatMap((l) => {
       const m = /^\s*(\d+)\s+1\s+(.+)$/.exec(l);
-      return m && m[2].startsWith(`${packages}/`) && /^\/\S+\/workerd(\s|$)/.test(m[2].slice(packages.length)) ? [{ pid: +m[1], rest: m[2] }] : [];
+      return m && server(m[2]) ? [{ pid: +m[1], rest: m[2] }] : [];
     }));
   }));
   return orphans(["-Axo", "pid=,ppid=,command="]).then(async (found) => {

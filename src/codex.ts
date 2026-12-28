@@ -2,7 +2,7 @@
 // on disk, so a later turn resumes it by id.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
-import { cleanEnv, SECRETS } from "./exec.ts";
+import { cleanEnv, SECRETS, secretsFor } from "./exec.ts";
 import { processes } from "./processes.ts";
 import type { Worker, WorkerCall, WorkerReply } from "./ports.ts";
 
@@ -12,9 +12,9 @@ type Live = Readonly<{ steer: (text: string) => Promise<boolean> }>;
 /** Codex's own profile for a worker: its worktree and temp folder, none of the owner's credentials, and no network but for a builder
     reading `sites`. Without its proxy the site list would not hold, so the two are only ever turned on together. It is given at
     launch, since the older sandbox setting, which cannot deny a read, would replace it. */
-export function codexArgs(mode: WorkerCall["mode"], given: readonly string[] = []): string[] {
+export function codexArgs(mode: WorkerCall["mode"], given: readonly string[] = [], secrets: readonly string[] = SECRETS): string[] {
   const sites = mode === "build" ? given : [];
-  const rules = [...SECRETS.map((p) => `${JSON.stringify(p)}="deny"`), '":slash_tmp"="deny"'].join(",");
+  const rules = [...secrets.map((p) => `${JSON.stringify(p)}="deny"`), '":slash_tmp"="deny"'].join(",");
   return ["app-server", "-c", 'default_permissions="harness"', "-c", `permissions.harness={extends="${mode === "build" ? ":workspace" : ":read-only"}",filesystem={${rules}},network=${sites.length > 0 ? `{enabled=true,mode="limited",domains={${sites.map((s) => `${JSON.stringify(s)}="allow"`).join(",")}}}` : "{enabled=false}"}}`, ...(sites.length > 0 ? ["-c", "features.network_proxy.enabled=true"] : [])];
 }
 
@@ -25,7 +25,7 @@ export function codexWorker(options: CodexOptions): Worker {
 
   const run = (call: WorkerCall, signal: AbortSignal): Promise<WorkerReply> =>
     new Promise((resolve, reject) => {
-      const child = processes.start("codex", codexArgs(call.mode, options.sites), { cwd: call.cwd, env: options.env?.() ?? cleanEnv(), stdio: ["pipe", "pipe", "pipe"] }, { what: call.about, ref: call.attempt, model: call.model ?? "codex" }) as ChildProcessWithoutNullStreams;
+      const child = processes.start("codex", codexArgs(call.mode, options.sites, secretsFor(call.cwd)), { cwd: call.cwd, env: options.env?.() ?? cleanEnv(), stdio: ["pipe", "pipe", "pipe"] }, { what: call.about, ref: call.attempt, model: call.model ?? "codex" }) as ChildProcessWithoutNullStreams;
       const waiting = new Map<number, Readonly<{ ok: (v: any) => void; no: (e: Error) => void }>>();
       let next = 0;
       let said = "";
