@@ -177,22 +177,22 @@ On **Work**, tick what you want under **Ready to build** and press **Build 1 as 
 
 ![The Work page, with one issue ready to build](images/work.png)
 
-> **Hamlet also starts issues by itself.** When agents are free and nothing you asked for is left to start, it picks the next open issue on its own. That uses your plan, and what passes lands on your main branch.
+**Hamlet starts no issue until you choose.** To have it work through a list without asking you each time, add an epic under **What comes first** on **Work**. When agents are free, it then starts issues from that list, the top one first, and what they wait for. That uses your plan, and what passes lands on your main branch.
 
-To choose what it may start:
+To change what it may start:
 
 | You want | Do this |
 |---|---|
-| Only certain work | On **Work**, under **What comes first**, add an epic. It then starts issues from that list, the top one first, and what they wait for |
-| Nothing for now | Press **Pause all new work** on **Settings**. What you ask for waits too |
-| No issues at all | Take `"issue"` out of `sources` in `harness.json`, and start Hamlet again |
+| Only what you pick | Leave **What comes first** empty, or take everything off it. What has begun carries on |
+| Nothing at all for now | Press **Pause all new work** on **Settings**. What you ask for waits too |
+| No issues on the page | Take `"issue"` out of `sources` in `harness.json`, and start Hamlet again |
 
 <details>
 <summary>Issues that belong together or wait on each other</summary>
 
 - An issue with sub-issues is an **epic**. Epics are what you put in **What comes first**.
 - An issue that is **blocked by** an open one is not ready, and is not offered.
-- An issue with the label `parked`, or one that begins with `held-`, is never started by Hamlet itself. You can still build it.
+- An issue with the label `parked`, or one that begins with `held-`, is never started by Hamlet itself, also when its epic is on the list. You can still build it.
 - A label such as `P1` or `priority: high` moves an issue up among equals.
 - An issue by someone who cannot push to the repository says so. Hamlet never starts one of those by itself. Read it before you build it.
 

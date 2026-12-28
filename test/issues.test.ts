@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { callTool, makeTools } from "../src/control.ts";
+import { Engine, RULES } from "../src/engine.ts";
 import { issues, priorityOf } from "../src/issues.ts";
-import { ranked } from "../src/order.ts";
+import { ranked, type Order } from "../src/order.ts";
+import type { Queue } from "../src/queue.ts";
+import type { Repo } from "../src/repo.ts";
+import { Sources, type Exec } from "../src/sources.ts";
+import { Store } from "../src/store.ts";
 
 const issue = (number: number, more: object = {}) => ({ number, title: `Issue ${number}`, body: "Do it", url: `https://github.com/o/r/issues/${number}`, state: "OPEN", stateReason: null, closedAt: null, updatedAt: "2026-01-01T00:00:00Z",
   authorAssociation: "OWNER", author: { login: "me" }, issueType: null, assignees: { nodes: [] }, labels: { nodes: [] }, parent: null, subIssues: { totalCount: 0 }, blockedBy: { nodes: [] }, comments: { nodes: [] }, subs: { nodes: [] }, ...more });
@@ -10,7 +16,7 @@ type Issue = ReturnType<typeof issue>;
 /** Stands in for gh: gives the open issues two to a page, and keeps what it was asked to change. */
 function fake(all: Issue[]) {
   const told: string[][] = [];
-  const source = issues("/repo", async (command, args) => {
+  const exec: Exec = async (command, args) => {
     assert.equal(command, "gh");
     if (args[0] === "repo") return JSON.stringify({ owner: { login: "o" }, name: "r" });
     if (args[0] !== "api") return (told.push([...args]), args[1] === "create" ? "https://github.com/o/r/issues/9\n" : "");
@@ -18,8 +24,8 @@ function fake(all: Issue[]) {
     if (given.number) return JSON.stringify({ data: { repository: { issue: all.find((i) => i.number === Number(given.number)) ?? null } } });
     const open = all.filter((i) => i.state === "OPEN"), from = Number(given.after ?? 0);
     return JSON.stringify({ data: { repository: { issues: { totalCount: open.length, pageInfo: { hasNextPage: from + 2 < open.length, endCursor: String(from + 2) }, nodes: open.slice(from, from + 2) } } } });
-  });
-  return { source, told };
+  };
+  return { source: issues("/repo", exec), told, exec };
 }
 
 test("every page is read, and one that waits on an open issue is not ready", async () => {
@@ -60,4 +66,19 @@ test("a start assigns the issue, landing closes it once, and an address is refus
   await assert.rejects(source.tell("https://github.com/x/y/issues/1", "landed", ""), /not the number of an issue/);
   await assert.rejects(source.get("7"), /no issue 7/);
   assert.equal(await source.file!({ kind: "bug", title: "T", body: "B", label: "" }), "9");
+});
+
+test("no issue is offered as next work until an epic is chosen, and again none once the list is empty", async () => {
+  const kid = { number: 2, title: "", state: "OPEN", closedAt: null };
+  const { exec } = fake([issue(1, { subIssues: { totalCount: 1 }, subs: { nodes: [kid] } }), issue(2, { parent: { number: 1, state: "OPEN" } }), issue(3)]);
+  const engine = new Engine(new Store(":memory:", () => 1), RULES), project = { sources: ["issue"], repo: "/repo" };
+  const sources = new Sources(engine, {} as Queue, { project } as unknown as Repo, exec);
+  const tools = makeTools(engine, {} as Queue, project as any, {} as any, {} as any, undefined, sources), next = async () => (await callTool(tools, "next_work", {}, "orchestrator")) as Order;
+  assert.equal(sources.waitsForChoice, true);
+  await assert.rejects(next, /has not chosen what comes first/);
+  assert.equal(((await sources.list())[0] as { total: number }).total, 3, "all of them can still be picked on the page");
+  await sources.setAreas([{ name: "One", items: ["1"], by: null }]);
+  assert.deepEqual([sources.waitsForChoice, (await next()).next.map((n) => n.id)], [false, ["2"]], "3 is in no chosen epic");
+  await sources.setAreas([]);
+  await assert.rejects(next, /has not chosen what comes first/);
 });

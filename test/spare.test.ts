@@ -59,3 +59,13 @@ test("it waits for an answer the orchestrator is still giving", () => {
   store.run("update effects set state = 'done' where key = 'chat:1'");
   assert.equal(after(0), 1);
 });
+
+test("while the tracked work waits for a choice nothing is told, and the count begins once it is made", () => {
+  const { store, engine } = setUp(), told: string[] = [];
+  let now = 1_000_000, waits = true;
+  Object.assign(store, { now: () => now });
+  const after = (minutes: number): number => ((now += minutes * MINUTE), fill(engine, (text) => void told.push(text), waits), told.length);
+  assert.deepEqual([after(0), after(5), after(600)], [0, 0, 0]);
+  waits = false;
+  assert.deepEqual([after(1), after(4), after(1)], [0, 0, 1]);
+});

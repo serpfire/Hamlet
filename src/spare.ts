@@ -18,12 +18,13 @@ export function spare(engine: Engine): number {
   return ready ? 0 : Math.max(0, rules.slots - store.one("select count(*) n from attempts where state in ('running','checking')")!.n);
 }
 
-/** Looks once. What was told is kept, so a restart does not repeat it, and a task that starts begins the count again. */
-export function fill(engine: Engine, tell: (text: string) => void): void {
+/** Looks once. What was told is kept, so a restart does not repeat it, and a task that starts begins the count again. While the
+    tracked work waits for the owner to choose, nothing is told: there is nothing to start, and each telling uses the plan. */
+export function fill(engine: Engine, tell: (text: string) => void, waitsForChoice = false): void {
   const { store } = engine, now = store.now(), free = spare(engine), kept = store.setting("spare.told");
   // A full machine starts nothing, and a chat still going may be planning the very work this would ask for.
   if (engine.crowded() !== null || store.one("select 1 from effects where kind = 'chat' and state != 'done'")) return;
-  if (free === 0) return kept === null ? undefined : store.tx(() => store.set("spare.told", null));
+  if (free === 0 || waitsForChoice) return kept === null ? undefined : store.tx(() => store.set("spare.told", null));
   const started = store.one("select coalesce(max(seq), 0) seq from events where type = 'task.started'")!.seq as number;
   const told = kept === null ? null : (JSON.parse(kept) as Told);
   if (told === null || told.started !== started) return store.tx(() => store.set("spare.told", JSON.stringify({ since: now, next: now + FIRST_MS, gap: AGAIN_MS, started })));

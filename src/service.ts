@@ -405,7 +405,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
     cleared: store.all("select e.at, e.ref task, e.data, t.title from events e join tasks t on t.id = e.ref where e.type = 'change.settled' and (json_extract(e.data, '$.by') = 'orchestrator' or json_extract(e.data, '$.by') glob 'session:*') order by e.seq desc limit 12").map((e) => { const { words: why, by } = JSON.parse(e.data); return { at: e.at, task: e.task, title: e.title, why: by === "orchestrator" ? why : `By ${named(by)}: ${why}` }; }),
     spend: store.all("select substr(e.ref, 1, instr(e.ref, '#') - 1) task, sum(json_extract(e.data, '$.tokens')) tokens, sum(json_extract(e.data, '$.turns')) turns, sum(json_extract(e.data, '$.ms')) ms from events e where e.type in ('worker.turn', 'worker.review') group by 1"),
     messages: store.all("select m.id, m.sender, m.recipient, m.kind, m.body, m.turn is not null read from messages m order by m.id desc limit 100"),
-    sessions: processes.list(), handoffs: Object.fromEntries(Object.entries(project.handoffAt)), marks: sources.marks(), areas: sources.ordered ? sources.areas() : null, places: search.places(),
+    sessions: processes.list(), handoffs: Object.fromEntries(Object.entries(project.handoffAt)), marks: sources.marks(), areas: sources.ordered ? sources.areas() : null, waitsForChoice: sources.waitsForChoice, places: search.places(),
     shipped: store.all("select c.task, t.title, t.swarm, c.batch, c.landed, max(e.at) at from events e join cars c on c.task = e.ref join tasks t on t.id = c.task where e.type = 'car.live' and c.state = 'landed' group by c.task order by at desc limit 300"),
     chat: chatPage(Number.MAX_SAFE_INTEGER), memory: learning.list(), memoryRoom: learning.room(),
     thinking: store.one("select 1 from effects where kind = 'chat' and state != 'done'") !== undefined,
@@ -639,7 +639,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
   const follow = setInterval(() => void sources.follow().catch((error) => console.error("pull requests:", error)), 60_000);
   const signIn = setInterval(() => void (account?.problem() && account.token()), 60_000);
   const order = setInterval(() => void sources.placeTasks().catch((error) => console.error("areas:", error)), 60_000);
-  const updates = setInterval(() => { try { letGoWhenOver(store); wake(store, (text) => tell("harness", text)); queue.endPause(); fill(engine, (text) => tell("harness", text)); inform(); } catch (error) { console.error("updates:", error); } }, 10_000);
+  const updates = setInterval(() => { try { letGoWhenOver(store); wake(store, (text) => tell("harness", text)); queue.endPause(); fill(engine, (text) => tell("harness", text), sources.waitsForChoice); inform(); } catch (error) { console.error("updates:", error); } }, 10_000);
   const reading = setInterval(() => void reader?.next().catch((error) => console.error("plan reader:", error)), 10_000);
   const log = project.answers === null ? null : new AnswerLog(store, project.answers);
   log?.tick();

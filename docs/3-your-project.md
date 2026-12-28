@@ -24,7 +24,7 @@ This makes a folder `~/Hamlet/<name>` with a clone of its own and a file `harnes
 
 It writes only what it found. Projects without a `package.json` get no checks, so add yours. With yarn, pnpm or bun, put the install command in `setup` yourself, such as `"setup": ["pnpm install --frozen-lockfile"]`.
 
-With GitHub connected, Hamlet may [start open issues by itself](2-everyday-use.md#work-from-github-issues). Read that before the first start.
+With GitHub connected, Hamlet shows your open issues and [starts none until you choose](2-everyday-use.md#work-from-github-issues).
 
 </details>
 
@@ -119,7 +119,7 @@ With the [GitHub CLI](https://cli.github.com) signed in, the setup adds:
 
 Your issues and pull requests are then on the **Work** page.
 
-> **With `"issue"` here, Hamlet starts open issues by itself when it has nothing else to do.** Leave it out until you want that, or [choose what it may start](2-everyday-use.md#work-from-github-issues).
+Hamlet starts no issue until you build it or [choose what comes first](2-everyday-use.md#work-from-github-issues).
 
 ## Tell every agent your rules
 

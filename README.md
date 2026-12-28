@@ -83,7 +83,7 @@ flowchart TD
 ## Before you use it on real code
 
 - **What passes your checks is pushed to your main branch.** Read [Your own project](docs/3-your-project.md#decide-what-must-pass) first.
-- **With GitHub Issues connected, it starts open issues by itself** when it has nothing else to do. [Choose what it may start](docs/2-everyday-use.md#work-from-github-issues).
+- **It starts an open GitHub issue only when you say so:** you build it, or put its epic under **What comes first**. [How that works](docs/2-everyday-use.md#work-from-github-issues).
 - Agents run in a sandbox: the one of macOS, or bubblewrap on Linux and in WSL2. They cannot push or read the usual places for sign-ins, but **they can read the rest of your home folder**.
 - Your code goes to the companies whose models you use.
 - Anthropic has not said that a Claude plan may be used with a tool like this. [What its terms say](docs/6-safety-and-cost.md#paying-for-claude), and how to use an API key.

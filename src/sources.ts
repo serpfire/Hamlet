@@ -38,6 +38,8 @@ export interface Source {
   pieces?(climb?: boolean): Promise<Piece[]>;
   /** These items and all that is inside them, near or far, open or closed. */
   inside?(ids: readonly string[]): Promise<Part[]>;
+  /** Nothing of it is offered as next work until the owner has chosen areas, since each item started uses the owner's plan. */
+  readonly asksFirst?: boolean;
   /** Its items that hold these words, open or closed. */
   find(words: string): Promise<Item[]>;
   /** The line a commit names its item by, such as Bead, for a source that holds no change itself. */
@@ -234,6 +236,11 @@ export class Sources {
     return [...this.all.values()].some((s) => s.pieces);
   }
 
+  /** Whether the tracker's work waits for the owner to choose: it asks first, and no area is chosen. What the owner picks can be built all the same. */
+  get waitsForChoice(): boolean {
+    return this.areas().length === 0 && [...this.all.values()].some((s) => s.pieces && s.asksFirst === true);
+  }
+
   /** How far each area is and each epic in it, and which epics are in none. */
   async overview(): Promise<Overview> {
     const source = this.graph(), areas = this.areas(), prefix = `${source.name}:`, hands = new Map<string, Hand>();
@@ -299,6 +306,7 @@ export class Sources {
       later areas get their share of the list, so places the first cannot fill are not left empty. */
   async next(most = 20): Promise<Order> {
     const source = this.graph();
+    if (this.waitsForChoice) throw new Refused(["The owner has not chosen what comes first, so nothing tracked is started unasked. Build only what the owner picks on the Work page or asks for in the chat. This is no fault, and nothing has to be done about it"]);
     // What the owner deleted is not started again unasked.
     const here = new Set(this.store.all("select t.source from tasks t join swarms s on s.id = t.swarm where t.source is not null and (t.state != 'dropped' or s.hidden = 'deleted')").map((t) => t.source as string));
     const order = ranked(await this.pieces(source), this.areas()), given = new Map<string | null, number>();

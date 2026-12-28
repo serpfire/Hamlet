@@ -22,7 +22,7 @@ Agents run code on your computer. This page says what holds them, what does not,
 | Push to GitHub, or commit | No |
 | Reach the internet from a command | No, unless you list the site in `internet` |
 | Run while you sleep | Yes, until the work is done or your plan runs out |
-| Start a GitHub issue you did not pick | Yes, one by someone who can push, unless you [choose what it may start](2-everyday-use.md#work-from-github-issues) |
+| Start a GitHub issue you did not pick | No, unless you put its epic under [**What comes first**](2-everyday-use.md#work-from-github-issues). It then starts what that epic waits for too |
 
 <details>
 <summary>What the sandbox is on each system</summary>

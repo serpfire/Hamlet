@@ -22,7 +22,7 @@ Only `name`, `repo` and `work` are required. Paths are read from where the file 
 | `preview` | none | How to start your app, for live previews. [More](3-your-project.md#show-hamlet-your-screens) |
 | `deploys` | `[]` | What to run after a landing. [More](3-your-project.md#put-it-live) |
 | `guides` | none | Files of yours for the agents: every one gets those in `rules`, and may open those in `skills`. [More](3-your-project.md#tell-every-agent-your-rules) |
-| `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. With `"issue"`, Hamlet [may start open issues by itself](2-everyday-use.md#work-from-github-issues) |
+| `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. Hamlet starts no issue [until you choose](2-everyday-use.md#work-from-github-issues) |
 | `apiKeys` | `[]` | `["claude"]` to pay by API key. [More](6-safety-and-cost.md#paying-for-claude) |
 
 ## On the Settings page

@@ -101,7 +101,8 @@ export const Areas = {
   template: `<div class="swarms areas" :class="{ picked: hub.route.part }"><aside aria-label="Areas, the first one first">
       <div><h2 data-part tabindex="-1">What comes first</h2><p class="mute">Hamlet starts new work from the top. When an area has nothing ready, it takes from the next. Work it has already started carries on.</p></div>
       <p v-if="wrong" class="said">The tracker could not be read: {{ wrong }}</p>
-      <p v-if="!areas.length" class="warn">The list is empty, so Hamlet takes from all the work there is.</p>
+      <p v-if="!areas.length && s.waitsForChoice" class="mute">The list is empty, so Hamlet starts no issue by itself. Add an epic here, or pick issues under Ready to build and press Build.</p>
+      <p v-else-if="!areas.length" class="warn">The list is empty, so Hamlet takes from all the work there is.</p>
       <ol ref="list"><li v-for="(a, i) in areas" :key="a.items[0]" class="swarm-row area-row" :class="{ now: i === picked, held: i === dragged }">
           <button class="grip" :aria-label="'Move ' + a.name + ', number ' + (i + 1) + '. Use the up and down arrow keys'" @pointerdown="grab($event, i)" @pointermove="drag" @pointerup="drop(true)" @pointercancel="drop(false)" @keydown="key($event, i)"><svg viewBox="0 0 12 20" aria-hidden="true"><path d="M3 3h.01M9 3h.01M3 10h.01M9 10h.01M3 17h.01M9 17h.01" /></svg></button><span class="place">{{ i + 1 }}</span>
           <a :href="'#work/' + a.items[0]" :aria-current="i === picked ? 'page' : null"><span class="goal">{{ a.name }}</span><Bar v-if="viewOf(a)" :n="viewOf(a)" /><span class="mute"><template v-if="viewOf(a)">{{ left(viewOf(a)) }} left</template><template v-if="viewOf(a) && a.by">, </template><span v-if="a.by" :class="{ warn: due(a.by).late }">{{ due(a.by).text }}</span></span></a></li></ol>

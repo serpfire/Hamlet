@@ -63,6 +63,7 @@ export function issues(cwd: string, exec: Exec): Source {
 
   return {
     name: "issue",
+    asksFirst: true,
     trailer: "Issue",
     mark: "https://github\\.com/[\\w.-]+/[\\w.-]+/issues/[0-9]+",
     list: async () => (await all()).found.filter((i) => waits(i).length === 0).slice(0, SHOWN).map(item),
