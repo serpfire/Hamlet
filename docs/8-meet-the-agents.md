@@ -2,7 +2,7 @@
 
 Who does what, and how to change what each one is told. No code needed.
 
-[All pages](README.md) · Before: [When something is wrong](7-problems.md)
+[All pages](README.md) · Before: [When something is wrong](7-problems.md) · Next: [Make it yours](9-make-it-yours.md)
 
 | Agent | What it does | What it is told |
 |---|---|---|

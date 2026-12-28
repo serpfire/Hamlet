@@ -24,6 +24,21 @@
   --bad: #ff8b9b;
   --add: #0f3b36;
   --del: #46202f;
+  /* From here on a theme may leave them out: themes.css makes them from the ones above. */
+  --select: #28508a;
+  --scroll: #35507f;
+  --press: #2a4270;
+  --accent-press: #a3d6ff;
+  --on-bad: #1c0705;
+  --bad-press: #ffb0bb;
+  --mine: #172846;
+  --built: #0d2a2b;
+  --checked: #5b7fc7;
+  --waited: #2b4068;
+  --landed: #4fb59a;
+  --column: #3b5788;
+  --veil: rgb(8 10 24 / 0.78);
+  --shade: rgb(4 6 18 / 0.6);
   --head: "Google Sans Flex", "Manrope", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -42,8 +57,8 @@ a:hover { text-decoration-color: currentColor; }
 .mute a { color: var(--accent); text-decoration-color: transparent; }
 /* Words in a link can be selected like any others, rather than dragging the link. */
 a { -webkit-user-drag: none; user-select: text; }
-::selection { background: #28508a; color: var(--bright); }
-* { scrollbar-width: thin; scrollbar-color: #35507f transparent; }
+::selection { background: var(--select); color: var(--bright); }
+* { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 strong { color: var(--bright); font-weight: 700; }
 /* A goal told in a whole sentence is read, not glanced at. */
 h1.story { font-size: 21px; font-weight: 600; line-height: 1.5; max-width: 80ch; }
@@ -51,9 +66,9 @@ ul, ol { list-style: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button, .button { flex: none; max-width: 100%; min-height: 44px; padding: 6px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raise); color: var(--bright); font-weight: 550; cursor: pointer; transition: background-color 0.12s, color 0.12s; }
 /* `:where` keeps these as weak as a plain hover, so that what is set for one kind of button still wins. */
-button:hover:where(:not(:disabled)), .button:hover { background: #2a4270; }
+button:hover:where(:not(:disabled)), .button:hover { background: var(--press); }
 button.main, .button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
-button.main:hover:where(:not(:disabled)), .button.main:hover { background: #a3d6ff; }
+button.main:hover:where(:not(:disabled)), .button.main:hover { background: var(--accent-press); }
 .button { display: inline-flex; align-items: center; text-decoration: none; }
 button.link, button.link:hover { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); text-align: start; text-decoration: underline; text-underline-offset: 3px; }
 button:disabled { background: var(--raise); border-color: transparent; color: var(--mute); cursor: default; }
@@ -122,7 +137,7 @@ section { display: grid; gap: 18px; align-content: start; }
 .cards { display: grid; gap: 20px; }
 .card { display: grid; gap: 14px; padding: 20px; border: 1px solid transparent; border-radius: 14px; background: var(--panel); }
 .eye { justify-self: start; display: grid; place-content: center; width: 56px; height: 44px; border-radius: 10px; background: var(--raise); color: var(--accent); }
-.eye:hover { background: #2a4270; color: var(--bright); }
+.eye:hover { background: var(--press); color: var(--bright); }
 .eye svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linejoin: round; }
 .eye circle { fill: currentColor; stroke: none; }
 .card.ask { border-color: var(--warn); }
@@ -234,7 +249,7 @@ details > .cards { margin-top: 12px; }
 .node rect { fill: var(--bg); stroke: var(--mute); stroke-width: 1.5; }
 .node text { fill: var(--ink); font-size: 18px; }
 .node .st { font-weight: 600; }
-.node.built rect { fill: #0d2a2b; stroke: var(--good); stroke-width: 2; }
+.node.built rect { fill: var(--built); stroke: var(--good); stroke-width: 2; }
 .node.built text:not(.st) { fill: var(--good); }
 .check circle { fill: var(--good); stroke: var(--panel); stroke-width: 4; }
 .check path { fill: none; stroke: var(--on-accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
@@ -249,7 +264,7 @@ details > .cards { margin-top: 12px; }
 .edge.over { stroke: var(--good); opacity: 0.45; }
 
 dialog { width: 95vw; max-width: none; height: 94dvh; max-height: none; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--bg); color: var(--ink); overscroll-behavior: contain; }
-dialog::backdrop { background: rgb(8 10 24 / 0.78); }
+dialog::backdrop { background: var(--veil); }
 dialog.board { background: #fff; overflow: hidden; }
 dialog.board iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: light; }
 dialog.find { display: none; width: min(980px, 95vw); height: auto; max-height: 86dvh; margin: 7dvh auto auto; }
@@ -335,7 +350,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .chip { display: inline-flex; align-items: center; gap: 10px; margin: 4px 6px 4px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); color: var(--ink); vertical-align: top; }
 .chip img { display: block; max-width: min(320px, 70vw); max-height: 200px; border-radius: 4px; }
 .composer .chip img { max-height: 56px; }
-.pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(430px, calc(100vw - 24px)); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 30px rgb(4 6 18 / 0.6); }
+.pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(430px, calc(100vw - 24px)); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 30px var(--shade); }
 .pop:has(.composer) { width: 430px; max-height: calc(100dvh - 24px); padding-top: 0; overflow-y: auto; display: grid; gap: 12px; }
 .pop > .head { position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; margin: 0 -12px; padding: 8px 12px 4px; background: var(--panel); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .pop > .head > .mute { flex: 1; } .pop.moving > .head, .pop.moving .move { cursor: grabbing; }
@@ -362,7 +377,7 @@ input[type="checkbox"]:checked::before { content: ""; width: 12px; height: 6px; 
 
 ul.chat { display: grid; gap: 28px; }
 .chat > li { display: grid; gap: 4px; }
-.chat > .me { padding: 14px 18px; border-radius: 14px; background: #172846; }
+.chat > .me { padding: 14px 18px; border-radius: 14px; background: var(--mine); }
 /* An update is read at a glance: the sum first, then rows that are always in one order, each marked by what it means. */
 .sum { font-weight: 650; color: var(--bright); }
 .rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; margin-top: 6px; font-size: 17px; line-height: 1.5; }
@@ -382,7 +397,7 @@ ul.chat { display: grid; gap: 28px; }
 .rows .next dd { color: var(--mute); }
 .chat > .day { justify-self: center; color: var(--mute); }
 .toast { position: fixed; inset: auto 16px 24px; margin: 0 auto; border: 0; width: fit-content; max-width: 70ch; padding: 12px 18px; border-radius: 10px; background: var(--ink); color: var(--bg); white-space: pre-wrap; }
-.toast.bad { background: var(--bad); color: #1c0705; }
+.toast.bad { background: var(--bad); color: var(--on-bad); }
 
 /* A very large screen is read from further away. */
 @media (min-width: 2200px) {
@@ -473,8 +488,8 @@ ul.chat { display: grid; gap: 28px; }
 .tick { display: flex; align-items: center; gap: 10px; }
 .tick input { width: 22px; height: 22px; }
 .one button.undo { color: var(--bad); }
-button.danger { background: var(--bad); color: #1c0705; font-weight: 700; }
-button.danger:hover { background: #ffb0bb; }
+button.danger { background: var(--bad); color: var(--on-bad); font-weight: 700; }
+button.danger:hover { background: var(--bad-press); }
 dialog.sure { width: min(620px, 94vw); height: fit-content; max-height: 90dvh; }
 dialog.sure .inside { gap: 18px; padding-bottom: 28px; }
 dialog.sure ul { margin-top: 6px; padding-inline-start: 1.3em; list-style: disc; }
@@ -586,7 +601,7 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 @media (max-width: 1099.9px) { .gauges { grid-template-columns: minmax(0, 1fr); } .hand { grid-template-columns: minmax(0, 1fr); } .hand-do { justify-content: start; } }
 
 /* A run as time. A color says what the time went to, and its name stands beside it wherever it is counted. */
-.k-build { background: var(--accent); } .k-check { background: #5b7fc7; } .k-you { background: var(--warn); } .k-wait { background: #2b4068; } .k-land { background: #4fb59a; } .k-find { background: var(--bad); } .k-live { background: var(--good); }
+.k-build { background: var(--accent); } .k-check { background: var(--checked); } .k-you { background: var(--warn); } .k-wait { background: var(--waited); } .k-land { background: var(--landed); } .k-find { background: var(--bad); } .k-live { background: var(--good); }
 .took { display: grid; gap: 20px; }
 .total { font: 700 44px/1.1 var(--head); color: var(--bright); }
 .total span { margin-inline-start: 10px; font: 450 18px/1.4 "Manrope", system-ui, sans-serif; color: var(--mute); }
@@ -619,7 +634,7 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .spread .box > p, .spread .found > li { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 4); overflow: hidden; }
 .spread .box > .link { display: block; margin-top: 3px; line-height: 25px; }
 .spread.measuring .box > .link { display: none; }
-.spread .open .box { z-index: 1; background: var(--raise); box-shadow: 0 8px 30px rgb(4 6 18 / 0.6); }
+.spread .open .box { z-index: 1; background: var(--raise); box-shadow: 0 8px 30px var(--shade); }
 .spread:not(.measuring) .open :is(.box > p, .found > li) { display: block; }
 .strip { display: grid; margin-top: 16px; list-style: none; }
 .strip > li { display: grid; grid-template-columns: 92px 12px minmax(0, 1fr); gap: 0 28px; }
@@ -685,10 +700,10 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .chart .name { fill: var(--ink); font-size: 16px; font-weight: 600; }
 .chart .rule { stroke: var(--rule); }
 .chart .cursor { stroke: var(--line); }
-.chart rect { fill: #3b5788; }
+.chart rect { fill: var(--column); }
 .chart rect.on { fill: var(--accent); }
 .spark { display: flex; align-items: end; gap: 4px; height: 36px; }
-.spark i { flex: 1; border-radius: 2px 2px 0 0; background: #3b5788; }
+.spark i { flex: 1; border-radius: 2px 2px 0 0; background: var(--column); }
 .spark i.now { background: var(--accent); }
 .fresh { margin-inline-start: 12px; padding: 2px 10px; border-radius: 99px; background: var(--raise); color: var(--accent); font-size: 17px; font-weight: 650; }
 .trouble { display: grid; gap: 6px; padding: 28px 32px; border-radius: 14px; background: var(--panel); }
@@ -801,3 +816,6 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .setting label { font-weight: 650; }
 .setting > .chips button { min-width: 56px; min-height: 44px; font-size: 17px; }
 .setting > select { width: auto; min-width: 140px; min-height: 44px; }
+.themes { display: flex; flex-wrap: wrap; gap: 10px; }
+/* An edge of its own, so that the ring of the keyboard still shows around it. */
+.themes button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

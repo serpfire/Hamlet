@@ -43,7 +43,7 @@ Agents run code on your Mac. This page says what holds them, what does not, and 
 
 ## The page
 
-The page answers only on this Mac, and only in a browser that opened the link with its key. Do not put it on the internet or share the link: whoever opens it can have agents run code on your Mac.
+The page answers only on this Mac, and only in a browser that opened the link with its key. Do not put it on the internet or share the link: whoever opens it can have agents run code on your Mac. To open it from another machine of your own, see [More than one Mac](9-make-it-yours.md#more-than-one-mac).
 
 The key is in `~/.harness`. Delete the `.key` file there and start again to get a new one.
 

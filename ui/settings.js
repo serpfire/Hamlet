@@ -1,5 +1,5 @@
 // The Settings page: pausing new work, what Hamlet may do, the logins and the last changes. All else is under one fold.
-import { inject, nextTick, provide, ref, shallowRef, watch } from "/vue.js";
+import { inject, nextTick, onUnmounted, provide, ref, shallowRef, watch } from "/vue.js";
 import { Act, clock, Plans } from "/parts.js";
 
 /** Something that is on or off, with a button for each. `args` gives what each of them sends. */
@@ -37,9 +37,22 @@ const Agents = {
   template: `<li class="setting"><label for="set-agents">Agents at once</label><select id="set-agents" :value="busy ? chosen : x.now" :aria-busy="busy" @change="change"><option v-for="n in x.most" :key="n" :value="String(n)">{{ n }}{{ String(n) === x.usual ? " (usual)" : "" }}</option></select></li>`,
 };
 
+/** The colours, kept in this browser alone. */
+const Theme = {
+  setup() {
+    const names = ref(window.themes.all()), now = ref(window.themes.chosen()), wear = window.themes.wear;
+    const read = () => ((names.value = window.themes.all()), (now.value = window.themes.chosen()));
+    // Another tab may change it too.
+    addEventListener("theme", read), onUnmounted(() => removeEventListener("theme", read));
+    const say = (name) => name[0].toUpperCase() + name.slice(1).replaceAll("-", " ");
+    return { names, now, wear, say };
+  },
+  template: `<section id="settings-theme"><h2>Theme</h2><div class="themes" role="group" aria-label="Theme"><button v-for="n in names" :key="n" :aria-pressed="now === n" @click="wear(n)">{{ say(n) }}</button><button :aria-pressed="now === 'system'" @click="wear('system')">Match this computer</button></div><p class="mute">For this browser. Match this computer changes between Navy and Daylight with its light and dark setting.</p></section>`,
+};
+
 const WHO = { owner: "you", orchestrator: "Hamlet" }, FEW = 3;
 export const Settings = {
-  components: { Act, Agents, OnOff, Plans },
+  components: { Act, Agents, OnOff, Plans, Theme },
   setup() {
     const hub = inject("hub"), s = hub.state, x = shallowRef(null), all = ref(false);
     let asked = 0, shown = 0;
@@ -59,6 +72,7 @@ export const Settings = {
     <div v-for="i in x.ignored" :key="i.key" class="row"><p class="warn">{{ i.label }}: the stored value “{{ i.value }}” is not used, since {{ i.why }}. The usual one holds: {{ i.usual }}.</p><Act label="Clear it" tool="set_setting" :args="{ setting: i.key }" /></div>
     <section v-if="x.powers"><h2>What Hamlet may do by itself</h2><ul class="set"><OnOff v-for="p in x.powers" :key="p.power" :label="p.label" :on="p.on" tool="switch_power" :args="power(p.power)" /></ul></section>
     <section id="settings-logins"><div class="head"><h2>Logins</h2><Act label="Read the levels again" tool="refresh_plans" :args="{}" /></div><p class="mute">Hamlet uses the sign-in each command already has on this Mac. Stop ends what that provider is doing now.</p><Plans /></section>
+    <Theme />
     <section><h2>Last changes</h2><p v-if="!x.history.length" class="mute">None yet. Logins are not listed here.</p>
       <ul v-else class="set"><li v-for="h in (all ? x.history : x.history.slice(0, FEW))" :key="h.seq" class="setting"><div><h3>{{ h.label }}: {{ h.was }} to {{ h.now }}</h3><p class="mute">{{ clock(h.at) }}{{ WHO[h.by] ? ", by " + WHO[h.by] : "" }}</p></div><Act v-if="h.undo" label="Undo" :aria-label="'Undo: ' + h.label" :tool="h.power ? 'switch_power' : 'undo_setting'" :args="h.power ? { power: h.power, state: h.was } : { change: h.seq }" /></li></ul>
       <div v-if="x.history.length > FEW" class="row"><button class="link" :aria-expanded="all" @click="all = !all">{{ all ? "Show fewer" : "Show all " + x.history.length }}</button></div></section>

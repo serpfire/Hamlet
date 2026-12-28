@@ -70,6 +70,7 @@ const VENDOR: Record<string, string> = { "/vue.js": join(LIBS, "vue/dist/vue.esm
   "/head.woff2": join(LIBS, "@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2"), "/body.woff2": join(LIBS, "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2") };
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
 const HEADERS = { "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
+const home = (): string => process.env.HARNESS_HOME ?? join(homedir(), ".harness");
 const ORCHESTRATOR = "orchestrator";
 /** Every line of the chat, and those the owner reads. What the harness or a session tells the orchestrator is not for the owner, and neither
     is its answer to that. Of the updates with no news, only the newest one shows, and only until something newer is told. */
@@ -118,7 +119,7 @@ function sweepScratch(): void {
 export type Service = Readonly<{ url: string; port: number; engine: Engine; queue: Queue; /** Reads the slow lists once, so the first look after a start need not wait. */ warm: () => Promise<void>; stop: () => Promise<void> }>;
 
 /** The key that opens the UI, made once and readable by this user alone. Workers are kept out of its folder. */
-function secretFor(name: string, folder = process.env.HARNESS_HOME ?? join(homedir(), ".harness")): Buffer {
+function secretFor(name: string, folder = home()): Buffer {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const file = join(folder, `${name}.key`);
   if (!existsSync(file)) {
@@ -475,6 +476,11 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
       const file = drawFile(path.slice(6));
       if (!file) return json(response, 404, { error: "no such page" });
       return void response.writeHead(200, { ...HEADERS, "Content-Security-Policy": DRAW_POLICY, "Content-Type": file.type }).end(file.data);
+    }
+    // The owner's own themes are theirs and not in this folder, so an update of Hamlet leaves them alone. Most have none.
+    if (path === "/my-themes.css") {
+      const mine = join(home(), "themes.css");
+      return void response.writeHead(200, { ...HEADERS, "Content-Type": TYPES[".css"] }).end(existsSync(mine) ? readFileSync(mine) : "");
     }
     const at = VENDOR[path] ?? normalize(join(UI, path === "/" ? "index.html" : path));
     if (!(path in VENDOR) && !at.startsWith(UI)) return json(response, 404, { error: "no such page" });

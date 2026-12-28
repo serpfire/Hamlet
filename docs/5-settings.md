@@ -35,6 +35,7 @@ These work at once, with no restart, and outlast one:
 | **Agents at once** | How many work side by side, from 1 to 30 |
 | **Work in your areas goes first** | Work under **What comes first** starts before quick changes |
 | **Do not ask you about screen changes nobody can see** | Skips the question when a second reader agrees that nothing on the screen changed |
+| **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
 <details>
 <summary>What Hamlet may do by itself</summary>
@@ -133,7 +134,7 @@ All are on to begin with. You are told of each use.
 | `takes` | `[]` | Finished commits, by their full id, that may land as they are |
 | `track` | none | Lets no work start that is not in your tracker |
 | `turn` | none | A program that shares the main branch with another queue |
-| `early` | `[]` | For several machines, which this version does not have |
+| `early` | `[]` | For [a second machine that runs tests](9-make-it-yours.md#more-than-one-mac), which this version does not have |
 | `far` | `[]` | The same. It has to stay empty |
 | `remote` | `"origin"` | The Git remote to land on |
 

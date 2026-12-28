@@ -32,6 +32,7 @@ It opens on a practice site, so nothing of yours is touched. Ask for something, 
 | [**Safety, privacy and cost**](docs/6-safety-and-cost.md) | What agents can reach, what leaves your Mac, plans and API keys |
 | [**When something is wrong**](docs/7-problems.md) | It is stuck, slow or did the wrong thing |
 | [**Meet the agents**](docs/8-meet-the-agents.md) | Who does what, and how to change what each one is told |
+| [**Make it yours**](docs/9-make-it-yours.md) | Themes, more than one Mac, and prompts for building what is missing |
 
 ## How it works
 

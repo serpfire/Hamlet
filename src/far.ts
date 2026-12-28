@@ -24,6 +24,8 @@ export type Place = Readonly<{
 }>;
 
 export type Answer = Readonly<{ reading: Reading } | { ran: Ran } | { failed: string }>;
+/** What the other end's answer begins with, so that whatever else its shell prints is passed over. */
+export const SAYS = "hamlet:";
 const GONE: Reading = { one: Infinity, five: Infinity, cores: 1, freeMemory: 0 };
 const AWAY_MS = 5 * 60_000, READ_MS = 10_000, HEAD_START_MS = 3_000;
 const LINK = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
@@ -45,8 +47,8 @@ export function askOver(command: string, args: readonly string[], question: obje
     child.on("close", (code) => {
       clearTimeout(cut);
       signal.removeEventListener("abort", stop);
-      const line = out.split("\n").find((l) => l.startsWith("hamlet:"));
-      if (line) return resolve(JSON.parse(line.slice(5)));
+      const line = out.split("\n").find((l) => l.startsWith(SAYS));
+      if (line) return resolve(JSON.parse(line.slice(SAYS.length)));
       reject(new Away(`no answer (exit ${code}): ${err.trim() || "it said nothing"}`));
     });
     if (!signal.aborted) child.stdin.write(`${JSON.stringify(question)}\n`);

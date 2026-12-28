@@ -1,0 +1,111 @@
+/* The themes, besides the one style.css starts with. To add one, copy a block, give it a name of its own and change the colours: the
+   Settings page finds it by itself. One that should outlast an update of Hamlet goes in ~/.harness/themes.css instead, in the same form.
+   Read text needs 4.5:1 on what it stands on; test/themes.test.ts measures every theme here. */
+
+/* What a theme leaves out is made from what it says. */
+:root[data-theme] {
+  --select: color-mix(in srgb, var(--accent) 32%, var(--bg));
+  --scroll: color-mix(in srgb, var(--mute) 55%, var(--bg));
+  --press: color-mix(in srgb, var(--raise) 65%, var(--bg));
+  --accent-press: color-mix(in srgb, var(--accent) 82%, var(--bright));
+  --on-bad: var(--on-accent);
+  --bad-press: color-mix(in srgb, var(--bad) 82%, var(--bright));
+  --mine: color-mix(in srgb, var(--accent) 10%, var(--chat));
+  --built: color-mix(in srgb, var(--good) 14%, var(--bg));
+  --checked: color-mix(in srgb, var(--accent) 60%, var(--mute));
+  --waited: color-mix(in srgb, var(--mute) 45%, var(--bg));
+  --landed: color-mix(in srgb, var(--good) 70%, var(--mute));
+  --column: color-mix(in srgb, var(--mute) 65%, var(--bg));
+  --veil: rgb(0 0 0 / 0.6);
+  --shade: rgb(0 0 0 / 0.35);
+}
+/* The mark is a picture in one colour, so it is cut out of the theme's own. */
+:root[data-theme] .mark img { width: 32px; object-position: -99px; background: var(--accent); mask: url("/hamlet.svg") center / contain no-repeat; }
+
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+  --bg: #1b1c1f;
+  --deep: #151619;
+  --panel: #26282c;
+  --raise: #383b41;
+  --chat: #202125;
+  --hover: #303338;
+  --line: #7d828c;
+  --rule: #303237;
+  --ink: #dcdee2;
+  --bright: #fafafa;
+  --mute: #a9adb6;
+  --accent: #f0b35a;
+  --on-accent: #1c1204;
+  --good: #7fd6a0;
+  --warn: #f2d15c;
+  --bad: #ff9488;
+  --add: #1f3d2d;
+  --del: #4a2726;
+}
+
+:root[data-theme="daylight"] {
+  color-scheme: light;
+  --bg: #f5f7fb;
+  --deep: #ffffff;
+  --panel: #e9eef6;
+  --raise: #d6e0ef;
+  --chat: #ffffff;
+  --hover: #dfe7f2;
+  --line: #6f83a3;
+  --rule: #d3dcea;
+  --ink: #26344a;
+  --bright: #0b1728;
+  --mute: #4a5b75;
+  --accent: #0b57c2;
+  --on-accent: #ffffff;
+  --good: #11683a;
+  --warn: #855000;
+  --bad: #b02335;
+  --add: #d3f0dd;
+  --del: #fbdcdf;
+}
+
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --bg: #f7f1e6;
+  --deep: #fdf9f1;
+  --panel: #ede4d3;
+  --raise: #dfd3bd;
+  --chat: #fbf6ec;
+  --hover: #e6dbc7;
+  --line: #8d7a5c;
+  --rule: #ddd0b9;
+  --ink: #3b3226;
+  --bright: #1f1810;
+  --mute: #5f513d;
+  --accent: #0e5a5e;
+  --on-accent: #ffffff;
+  --good: #3a601d;
+  --warn: #864600;
+  --bad: #a02c22;
+  --add: #dbe8c6;
+  --del: #f5d3c8;
+}
+
+:root[data-theme="high-contrast"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --deep: #000000;
+  --panel: #141414;
+  --raise: #333333;
+  --chat: #000000;
+  --hover: #262626;
+  --line: #ffffff;
+  --rule: #8c8c8c;
+  --ink: #ffffff;
+  --bright: #ffffff;
+  --mute: #d9d9d9;
+  --accent: #ffe14d;
+  --on-accent: #000000;
+  --good: #5dff9b;
+  --warn: #ffb84d;
+  --bad: #ff9c9c;
+  --add: #00401c;
+  --del: #5c0f14;
+}

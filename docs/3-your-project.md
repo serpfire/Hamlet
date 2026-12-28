@@ -87,7 +87,7 @@ With `preview`, agents look at the screens they build, and you get [live preview
 | `minText` | `16` | The smallest text, in pixels, before an agent is told |
 | `browser` | Chrome | The path of another Chromium browser |
 | `looks` and `most` | `2` and `8` | The fewest and the most versions an agent looks at |
-| `ports` | any free one | The ports previews may use |
+| `ports` | any free one | The ports previews may use. Name them to [open previews from another machine](9-make-it-yours.md#more-than-one-mac) |
 | `also` | `[]` | More ways to open a preview, each a button: `{ "label", "to", "has" }` |
 | `behind` | `[]` | Those of `paths` that only bring data to a screen |
 | `steers` | `[]` | Scripts that draw nothing, each by its exact path |

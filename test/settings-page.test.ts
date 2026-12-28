@@ -20,7 +20,7 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   writeFileSync(file, JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { slots: 2, providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
   const calls: string[] = [], claude = { run: async (call: WorkerCall) => (calls.push(call.mode), { ok: true, tokens: 1, turns: 1, text: "ok" }), steer: async () => false };
   let service = await start(file, { workers: { claude } });
-  const browser = await chromium.launch({ channel: "chrome" }), page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  const browser = await chromium.launch({ channel: "chrome" }), page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
   page.setDefaultTimeout(8000);
   t.after(async () => (await browser.close(), await service.stop(), rmSync(dir, { recursive: true, force: true, maxRetries: 3 })));
   const agents = () => page.getByRole("combobox", { name: "Agents at once" });
@@ -32,8 +32,36 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   await page.getByRole("heading", { name: "Logins" }).waitFor();
   assert.deepEqual([await page.locator(".top nav a").allInnerTexts(), await page.locator(".top nav [aria-current]").innerText()], [["Today", "Work", "Swarms", "Land queue", "Agents", "Numbers", "Progress", "Memory", "Settings"], "Settings"]);
   // What Hamlet may do stands there only where Hamlet has the tool for it.
-  assert.deepEqual((await page.locator(".settings h2:visible").allInnerTexts()).filter((h) => h !== "What Hamlet may do by itself"), ["New work starts by itself", "Logins", "Last changes"]);
+  assert.deepEqual((await page.locator(".settings h2:visible").allInnerTexts()).filter((h) => h !== "What Hamlet may do by itself"), ["New work starts by itself", "Logins", "Theme", "Last changes"]);
   assert.deepEqual([await page.getByRole("button", { name: "Add a Claude plan" }).count(), await page.locator(".settings details").count(), await agents().isVisible()], [0, 1, false]);
+
+  // A theme works at once and outlasts a reload, one of the owner's own included. One that is gone leaves the first.
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor), navy = await bg();
+  writeFileSync(join(dir, "home", "themes.css"), ':root[data-theme="sea-green"] { --bg: rgb(1, 2, 3); }');
+  await page.reload();
+  await page.getByRole("button", { name: "Sea green" }).click();
+  assert.equal(await bg(), "rgb(1, 2, 3)");
+  await page.reload();
+  assert.deepEqual([await bg(), await page.getByRole("button", { name: "Sea green" }).getAttribute("aria-pressed")], ["rgb(1, 2, 3)", "true"]);
+  // One that does not load this once gives way to the first and is back the next time, and another tab's choice shows here too.
+  await page.route("**/my-themes.css", (r) => r.abort());
+  await page.reload();
+  await page.getByRole("button", { name: "Navy", pressed: true }).waitFor();
+  assert.equal(await bg(), navy);
+  await page.unroute("**/my-themes.css");
+  await page.reload();
+  await page.getByRole("button", { name: "Sea green", pressed: true }).waitFor();
+  const other = await page.context().newPage();
+  await other.goto(`${door.origin}/#settings`);
+  await other.getByRole("button", { name: "Paper" }).click();
+  await page.getByRole("button", { name: "Paper", pressed: true }).waitFor();
+  await other.getByRole("button", { name: "Sea green" }).click();
+  await page.getByRole("button", { name: "Sea green", pressed: true }).waitFor();
+  await other.close();
+  rmSync(join(dir, "home", "themes.css"));
+  await page.reload();
+  await page.getByRole("button", { name: "Match this computer" }).waitFor();
+  assert.deepEqual([await bg(), await page.getByRole("button", { name: "Navy" }).getAttribute("aria-pressed")], [navy, "true"]);
 
   for (const [tool, args] of [["set_setting", { setting: "agents", value: "1" }], ["undo_setting", { change: 1 }], ["focus_first", { state: "off" }], ["helper", { switch: "off" }], ["stop_plan", { provider: "claude" }], ["switch_power", { power: "undo-live", state: "off" }]] as const) assert.deepEqual(await send(tool, args, "session"), [400, "only the owner changes a setting, on the Settings page"], tool);
   assert.deepEqual(await send("focus_first", {}, "session"), [200, ""], "reading one is no change");
