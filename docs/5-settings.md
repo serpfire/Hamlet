@@ -37,6 +37,8 @@ These work at once, with no restart, and outlast one:
 | **Do not ask you about screen changes nobody can see** | Skips the question when a second reader agrees that nothing on the screen changed |
 | **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
+![The Settings page: a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)
+
 <details>
 <summary>What Hamlet may do by itself</summary>
 

@@ -3,7 +3,9 @@
 Hamlet runs a small team of coding agents on your own computer. You say what you want in a chat. It plans the work, runs Claude Code and Codex
 side by side on it, reviews and tests each change, and lands on your main branch only what passes.
 
-![Hamlet at work on a small bakery site: a screen to look at on the left, the chat in the middle, and the agent at work on the right](docs/images/today-building.png)
+![An agent asks two questions about a new menu page. You answer on the page, click a price, write "Make the prices bold", and the prices turn bold](docs/images/preview.gif)
+
+**Comment on the running app while it is being built.** Click a thing, say what you would change, and the agent that is building it changes it.
 
 Free, open source, and early. It runs on one computer, for one person. There is no account, and nothing goes to the makers of Hamlet.
 
@@ -40,6 +42,23 @@ It opens on a practice site, so nothing of yours is touched. Ask for something, 
 | [**Meet the agents**](docs/8-meet-the-agents.md) | Who does what, and how to change what each one is told |
 | [**Make it yours**](docs/9-make-it-yours.md) | Themes, more than one computer, and prompts for building what is missing |
 | [**Linux and Windows**](docs/10-linux-and-windows.md) | Set it up there, and what is different from a Mac |
+
+## What it looks like
+
+The pictures here and in the guide show the real app on a made-up bakery site. In many of them a script stands in for Claude's answers, so the times and token counts are not typical.
+
+**Today** has what needs you on the left, the chat in the middle, and what is going on at the right:
+
+![Hamlet at work on a small bakery site: a screen to look at on the left, the chat in the middle, and the agent at work on the right](docs/images/today-building.png)
+
+| | |
+|---|---|
+| ![Five tasks joined by lines: two have landed, one is being built, and two wait for another task](docs/images/swarm-graph.png) | ![A drawing over a page: Cinnamon bun is circled, and an arrow points at it from the words "Put this one first"](docs/images/preview-draw.png) |
+| **Swarms**: what runs side by side, and what waits for what | **Draw on a preview**: circle it, point at it, write beside it |
+| ![Pictures of the finished menu page at computer and phone size](docs/images/task-screens.png) | ![Two changes being built, the room left for more, and the tokens used](docs/images/agents.png) |
+| **A task**: its pictures, change, checks and review | **Agents**: who is at work, on what, and what it costs |
+
+[Every page, and what it is for](docs/2-everyday-use.md#follow-along)
 
 ## How it works
 

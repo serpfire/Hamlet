@@ -47,15 +47,21 @@ Pick an answer, or say what you would change. Your answers go to the agent at on
 
 **To change anything else on the page,** press **Comment**, click the thing, and write:
 
-![A comment on one menu item that says to make the prices bold](images/preview-comment.png)
+![A comment on one price that says to make the prices bold](images/preview-comment.png)
 
-The agent gets your words with the exact spot. When it is right, press **Done**.
+The agent gets your words with the exact spot. The page shows its change when it is made, and a number marks where you commented:
+
+![The same page with every price in bold, and a number 1 where the comment was](images/preview-after.png)
+
+The bar counts a comment until its agent marks it done. When it is right, press **Done**.
 
 <details>
 <summary>Draw on the page</summary>
 
 **Draw** lays a board over the page. Circle something, or put an arrow on it and write beside it. The agent gets the picture, what is
 written on it, and what each arrow points at.
+
+![A drawing over the menu page: Cinnamon bun is circled, and an arrow points at it from the words "Put this one first"](images/preview-draw.png)
 
 </details>
 
@@ -101,6 +107,54 @@ decides itself, and tells you.
 | **Settings** | Pausing, how many agents work, and what Hamlet may do by itself |
 
 Press `/` or Command-K on any page to search the chat, tasks, choices, files and issues.
+
+In many of the pictures below a script stands in for Claude's answers, so the times and token counts are not typical.
+
+### A swarm
+
+Tasks with nothing before them start together. The rest wait for the ones their lines come from. Press **Full screen** to see it all:
+
+![Five tasks joined by lines: two have landed, one is being built, and two wait for another task](images/swarm-graph.png)
+
+### A task
+
+Click a task's name anywhere to open it. **Screens** has the pictures its agent took of its own work, at computer and phone size:
+
+![The Screens tab of a task, with the menu page at computer and phone size](images/task-screens.png)
+
+<details>
+<summary>The other tabs</summary>
+
+**Timeline** shows how long each step took:
+
+![The Timeline tab: built, deployed and live](images/task-timeline.png)
+
+**Diff** shows the lines it changed:
+
+![The Diff tab, with the added lines of two files](images/task-diff.png)
+
+**Brief** is what the agent was asked to do, **Messages** what was said to and by it, **Checks** the tests that ran, and **Review** what the reviewers found.
+
+</details>
+
+### Agents
+
+Who is at work, whether there is room for more, and how many tokens went where:
+
+![The Agents page: two changes being built, two places free, and the tokens of the last day](images/agents.png)
+
+<details>
+<summary>Numbers and search</summary>
+
+**Numbers** shows how long a change takes from ready to live, and how busy your computer is:
+
+![The Numbers page, with the usual time for small changes and the load of the computer](images/numbers.png)
+
+Search finds words in tasks, swarms, the chat and more:
+
+![A search for "menu", with tasks, a swarm and chat messages](images/search.png)
+
+</details>
 
 <details>
 <summary>Change your mind about a task</summary>
@@ -156,7 +210,9 @@ Hamlet also finds those whose change is on main already and offers to close them
 
 Write "from now on, always …" in the chat, or use the box on the **Memory** page. Every agent after that is told.
 
-It holds three things: how you want things done, how the project works, and lessons Hamlet drew from its own mistakes. You can remove any of them.
+It holds three things: how you want things done, how the project works, and lessons Hamlet drew from its own mistakes. Press **Forget** to remove one.
+
+![The Memory page, with one rule: prices always have two decimals](images/memory.png)
 
 ## Take something back
 
