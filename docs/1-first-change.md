@@ -6,6 +6,8 @@ In ten minutes you will have Hamlet running, and a change built, reviewed and la
 
 ## Get ready
 
+> **Claude can do this part.** Paste into Claude Code: `Install Hamlet on this computer by following https://hamlet.run/install.md`. Then go on at [Ask for something](#ask-for-something).
+
 You need a Mac with macOS 13.5 or later, Linux, or a Windows PC with WSL2. **On Linux or Windows, [start here](10-linux-and-windows.md)** and come back for the next step. On any of them you need these four things:
 
 1. [Node 24.2](https://nodejs.org) or later

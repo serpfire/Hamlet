@@ -11,6 +11,14 @@ Free, open source, and early. It runs on one computer, for one person. There is 
 
 ## Start in five minutes
 
+**Have Claude Code already?** Paste this into it, on the computer you want Hamlet on:
+
+```text
+Install Hamlet on this computer by following https://hamlet.run/install.md
+```
+
+Claude checks what is missing, asks before it installs anything, and starts Hamlet on a practice site. It follows [this page](INSTALL.md). Or do it yourself:
+
 | Your computer | How far it is tested |
 |---|---|
 | **Mac**, macOS 13.5 or later | Used every day on Apple silicon. Nothing in it needs Apple silicon, but no Intel Mac has tried it |
