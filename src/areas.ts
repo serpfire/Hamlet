@@ -2,7 +2,7 @@
 import { placed, setAside, type Area, type Piece } from "./order.ts";
 
 /** One item of the tracker, open or not, as part of an area. */
-export type Part = Readonly<{ id: string; title: string; closed: boolean; parent: string | null; at: number | null }>;
+export type Part = Readonly<{ id: string; title: string; closed: boolean; parent: string | null; at: number | null; reason?: string | null }>;
 /** What this harness is doing with an item that is not live yet. */
 export type Hand = "built" | "going" | "stuck";
 export type Tally = Readonly<{ done: number; built: number; going: number; stuck: number; ready: number; waits: number }>;

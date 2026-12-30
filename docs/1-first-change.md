@@ -52,7 +52,7 @@ A card above the box leads you through your first change, in four steps. The wor
 
 > Turn this page into the front page of a small bakery, with a menu of six things and their prices. Ask me what I think of the look.
 
-**Skip** closes the card. **Guide**, in the row at the top, opens it again and lists everything else Hamlet can do. If Claude is not signed in yet, the card says how.
+**Skip** closes the card. **Guide**, in the row at the top, opens it again and lists everything else Hamlet can do. If you have built something here before, the card comes only when you start it from **Guide**, and the example waits behind a button. If Claude is not signed in yet, the card says how.
 
 ![The Today page: what needs you on the left, the chat in the middle, and what is going on at the right](images/today-building.png)
 

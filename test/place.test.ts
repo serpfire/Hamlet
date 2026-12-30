@@ -52,6 +52,8 @@ test("the reply popup is whole in sight at every edge, hides no selected words w
       await pop.locator("textarea").waitFor();
       const at = (await pop.boundingBox())!;
       within(at, width, height, id);
+      // Safari stretches a grid that is fit-content, as every popover is unless told otherwise. Chrome only shows which of the two it is.
+      assert.equal(await pop.evaluate((el) => String((el as HTMLElement).computedStyleMap().get("height"))), "auto");
       assert.ok(apart(at, (await page.locator(id).boundingBox())!), `${id} is hidden at ${width} by ${height}`);
       // A longer answer makes the popup grow, at the bottom edge too.
       await pop.locator("textarea").evaluate((box) => { (box as HTMLElement).style.height = "300px"; });

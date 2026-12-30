@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { released } from "../src/news.ts";
+import { PRACTICE } from "../src/project.ts";
 
 const root = join(import.meta.dirname, ".."), pages = ["README.md", "CHANGELOG.md", "INSTALL.md", ...readdirSync(join(root, "docs")).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`)];
 const read = (f: string): string => readFileSync(join(root, f), "utf8");
@@ -20,7 +21,7 @@ test("every link and picture in the guide leads somewhere", () => {
 });
 
 test("the first page quotes the words the practice site puts in the box", () => {
-  const { first, then } = JSON.parse(read("demo/harness.json")).guide;
+  const { first, then } = PRACTICE.guide;
   for (const words of [first, then]) assert.ok(read("docs/1-first-change.md").includes(`\n> ${words}\n`), words);
 });
 

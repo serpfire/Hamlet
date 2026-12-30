@@ -1,13 +1,13 @@
 // The first change that leads someone new through Hamlet, and the Guide page: each step follows from what Hamlet holds, and neither is
-// there for a project that did not ask for it.
+// there for a project that turned them off.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readProject } from "../src/project.ts";
-import { seenAt, stepOf } from "../ui/steps.js";
+import { PRACTICE, readProject } from "../src/project.ts";
+import { beginAt, seenAt, stepOf } from "../ui/steps.js";
 import { chrome } from "./chrome.ts";
 
 const root = join(import.meta.dirname, ".."), claude = { provider: "claude", name: "main", active: true, signedIn: true, key: false, signIn: "claude auth login" };
@@ -72,15 +72,39 @@ test("each step follows from what Hamlet holds", () => {
   assert.deepEqual(stepOf(early, seenAt(early, first.id)), { name: "plan", swarm: "c", n: 4 });
 });
 
-test("the setting takes its two words or nothing, is off when left out, and the practice site has it and waits for a look", (t) => {
+test("begun on a site with changes on it, it leads through a new one and never through those", () => {
+  const used = { ...empty, ...landed, tasks: [{ id: "b/quick", swarm: "q", state: "done", car: "landed" }, ...landed.tasks] }, mark = beginAt(used, null);
+  assert.deepEqual(stepOf(used, mark), { name: "ask", n: 1 });
+  const asked = { ...used, tasks: [...used.tasks, { ...more, state: "running" }], swarms: [{ id: "c", state: "running" }, ...used.swarms] };
+  assert.deepEqual(stepOf(asked, mark), { name: "wait", n: 2 });
+  const live = { ...asked, tasks: [...used.tasks, { ...more, state: "done", car: "landed" }], shipped: [{ task: more.id, swarm: "c" }, ...used.shipped] };
+  assert.deepEqual(stepOf(live, mark), { name: "landed", task: more.id, n: 3 });
+  const read = { ...seenAt(live, more.id), ...mark };
+  assert.deepEqual(stepOf(live, read), { name: "larger", n: 4 });
+  // Skipped there, it goes on from there. Skipped before anything landed, it goes on with that work, and anew once other work has landed.
+  assert.deepEqual(beginAt(live, { ...read, off: true }), read);
+  assert.deepEqual(beginAt(asked, { ...mark, off: true }), mark, "their new change is under way");
+  assert.deepEqual(stepOf(live, beginAt(live, { ...mark, off: true, led: more.id })), { name: "landed", task: more.id, n: 3 });
+  assert.deepEqual([beginAt({ ...empty, tasks: [first] }, { past: [], off: true }), beginAt(used, { past: [], off: true })], [{ past: [] }, mark]);
+  // Been through it all, it begins anew.
+  const done = { ...live, tasks: [...live.tasks, { id: "e/x", swarm: "e", state: "running", car: null }], swarms: [{ id: "e", state: "running" }, ...live.swarms] };
+  assert.equal(stepOf(live, beginAt(live, { task: "gone/x", swarms: [], past: mark.past, off: true, led: more.id })).name, "landed", "what they were led to last counts");
+  for (const plans of [done.plans, [{ ...claude, active: false, signedIn: false }]]) assert.deepEqual(beginAt({ ...done, plans }, { ...read, off: true }), { past: done.tasks.map((t) => t.id) });
+});
+
+test("the Guide page is there unless it is turned off, and a practice site of any version has the words and waits for a look", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "guide-")), file = join(dir, "harness.json");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const read = (more: object) => (writeFileSync(file, JSON.stringify({ name: "x", repo: "r", work: "w", ...more })), readProject(file).guide);
-  assert.deepEqual([read({}), read({ guide: {} }), read({ guide: { first: "a" } })], [null, {}, { first: "a" }]);
+  assert.deepEqual([read({}), read({ guide: {} }), read({ guide: { first: "a" } }), read({ guide: false }), read({ guide: null })], [{}, {}, { first: "a" }, null, null]);
   for (const guide of [true, [], "a", { first: "" }, { other: "a" }]) assert.throws(() => read({ guide }), /guide has first and then/);
-  const practice = readProject(join(root, "demo/harness.json"));
-  assert.deepEqual(Object.keys(practice.guide!), ["first", "then"]);
-  assert.deepEqual([practice.small.lines, practice.small.files], [0, 0], "a small change lands without a look, so someone new would never get to answer");
+  // The practice folder of any version has the same file, but for what a person changed in it.
+  cpSync(join(root, "demo/harness.json"), file);
+  const own = JSON.parse(readFileSync(file, "utf8")), practice = (more: object = {}) => (writeFileSync(file, JSON.stringify({ ...own, ...more })), readProject(file));
+  assert.deepEqual([practice().guide, practice().small.lines], [{}, 40], "a project of one's own that is called demo is no practice site");
+  mkdirSync(join(dir, "origin.git"));
+  assert.deepEqual([practice().guide, practice().small.lines, practice().small.files], [PRACTICE.guide, 0, 0]);
+  assert.deepEqual([practice({ guide: false }).guide, practice({ guide: { first: "Mine" } }).guide, practice({ small: { lines: 9 } }).small.lines], [null, { first: "Mine" }, 9], "what someone set themself stands");
 });
 
 test("someone new is led from signing in to a larger change, can skip it and take it up again, and nobody else sees it", async (t) => {
@@ -175,7 +199,21 @@ test("someone new is led from signing in to a larger change, can skip it and tak
   await page.getByRole("button", { name: "Find anything" }).click();
   await page.getByLabel("Search everything").waitFor();
 
-  // A project of one's own has the page alone, and one that did not ask has neither.
+  // Someone who used Hamlet before there was a walkthrough is not led through an old change. The Guide page begins a new one, with the box left empty.
+  await page.evaluate(() => localStorage.removeItem("hamlet.walk"));
+  has = { ...landed, shipped: landed.shipped.map((x) => ({ ...x, title: "A page", at: Date.now(), batch: 1 })), tasks: [{ ...landed.tasks[0], id: "b/quick", swarm: "q" }, ...landed.tasks].map((x) => ({ ...x, title: "A page" })) };
+  await page.goto(`${new URL(service.url).origin}/#today`), await page.reload();
+  await box.waitFor();
+  assert.deepEqual([await walk.count(), await box.inputValue()], [0, ""]);
+  await page.locator(".top nav").getByRole("link", { name: "Guide" }).click();
+  await page.getByRole("heading", { name: "One change, step by step" }).waitFor();
+  await page.getByRole("button", { name: "Start" }).click();
+  await title.filter({ hasText: "Ask for a change" }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  await walk.getByRole("button", { name: "Put an example in the box" }).click();
+  assert.equal(await box.inputValue(), guide.first);
+
+  // A project of one's own has the page alone, and one that turned it off has neither.
   has = { guide: {} };
   await page.goto(`${new URL(service.url).origin}/#guide`), await page.reload();
   await page.getByRole("heading", { name: "What Hamlet can do" }).waitFor();

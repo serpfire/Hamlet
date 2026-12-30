@@ -54,7 +54,7 @@ export class Runner {
     const own = new AbortController();
     this.stops.set(effect.key, own);
     // An agent's turn has its limit. A batch is many checks and deploys, and a review many readers and proofs. A test the orchestrator started may wait long for room. Each of those has its own, so the whole only gets a far one.
-    if (["land", "prove", "early", "review", "judge", "unused", "red", "test", "look", "live"].includes(effect.kind)) return this.timed(effect, AbortSignal.any([this.stop.signal, own.signal, AbortSignal.timeout(LAND_MS)]), () => LATE);
+    if (["land", "prove", "early", "review", "judge", "close", "unused", "red", "test", "look", "live"].includes(effect.kind)) return this.timed(effect, AbortSignal.any([this.stop.signal, own.signal, AbortSignal.timeout(LAND_MS)]), () => LATE);
     // The limit of a turn, and of a task's own checks, is on its own time.
     const ms = this.engine.rules.turnMs, clock = new Clock(ms, ms * WAITS);
     this.engine.clocks.set(effect.ref, clock);

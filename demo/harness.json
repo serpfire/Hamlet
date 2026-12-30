@@ -7,11 +7,6 @@
   "models": { "claude": "sonnet" },
   "reviewers": [{ "name": "general", "provider": "claude", "model": "sonnet", "focus": "Look for wrong or missing behaviour.", "paths": ["**"] }],
   "preview": { "run": "node server.js PORT", "paths": ["public/**"] },
-  "small": { "lines": 0, "files": 0 },
-  "guide": {
-    "first": "Turn this page into the front page of a small bakery, with a menu of six things and their prices. Ask me what I think of the look.",
-    "then": "Add a page to order a cake, opening hours on the front page, and a footer with links on both. Show me the plan first."
-  },
   "room": { "loadPerCore": 4 },
   "rules": { "slots": 4, "routes": { "codex": "codex" } }
 }

@@ -12,6 +12,7 @@ export const POWERS = {
   "undo-live": { about: "Take one live change out of the app", perDay: 3 },
   "live-errors": { about: "Read the live app's errors regularly, and undo a change on what they show", perDay: 3 },
   "shelve-items": { about: "Close or park a tracker item that you decided against, each time only on your answer", perDay: 10 },
+  "close-done": { about: "Close a tracker item as done, each time only on proof: its code is live, you said so, or your answer to a card shows it", perDay: 200 },
   "live-steps": { about: "Run one of a fixed list of live steps, such as a deploy, each time only on your yes", perDay: 30 },
 } as const;
 export type Power = keyof typeof POWERS;

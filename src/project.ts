@@ -1,8 +1,8 @@
 // A project's settings, read from its harness.json. One bad or unknown setting stops the service with every problem named.
 import type { Steps } from "./live.ts";
 import type { LiveErrors } from "./live-errors.ts";
-import { readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AskRule } from "./asks.ts";
 import { RULES, type Rules } from "./engine.ts";
 import { PARTS } from "./rule.ts";
@@ -155,8 +155,8 @@ export type Project = Readonly<{
   /** The folder that holds the log of every question asked of the owner, for any session on this machine. Left out, none is written. */
   answers: string | null;
   batch: number;
-  /** Shows the Guide page, for someone new to Hamlet. With `first`, the words of a first change to ask for, it also leads them through that
-      one, and `then` is what it offers to ask for next. Left out, there is neither. */
+  /** The Guide page, which is there unless this is false. With `first`, the words of a first change to ask for, it also leads someone new
+      through that one, and `then` is what it offers to ask for next. */
   guide: Readonly<{ first?: string; then?: string }> | null;
   rules: Rules;
 }>;
@@ -183,13 +183,27 @@ const wholes = (of: any, names: readonly string[]): boolean => names.every((n) =
 const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
   && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites, p.hard, p.seen].every((x) => x === undefined || typeof x === "boolean") && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
 
-const DEFAULTS = { guide: null, steps: null, liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], follow: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
+const DEFAULTS = { guide: {}, steps: null, liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], follow: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
+
+/** What the practice site goes by where its own harness.json says nothing. That file is copied once, by the version someone began with, and
+    an update never changes it. So what a later version adds for the practice site belongs here and not in demo/harness.json. */
+export const PRACTICE = {
+  guide: {
+    first: "Turn this page into the front page of a small bakery, with a menu of six things and their prices. Ask me what I think of the look.",
+    then: "Add a page to order a cake, opening hours on the front page, and a footer with links on both. Show me the plan first.",
+  },
+  // A small change lands without a look, so someone new would never get to answer.
+  small: { lines: 0, files: 0 },
+};
+/** The practice site has its "GitHub" in a folder beside its settings. No other project does, also not one that is called demo. In its
+    usual folder it may have been given another name. */
+const isPractice = (at: string, name: unknown): boolean => (name === "demo" || basename(at) === "practice") && existsSync(join(at, "origin.git"));
 
 export function readProject(file: string): Project {
   const at = resolve(file, "..");
   const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, any>;
   const known = ["name", "repo", "work", ...Object.keys(DEFAULTS)];
-  const all = { ...DEFAULTS, ...raw } as Record<string, any>;
+  const all = { ...DEFAULTS, ...(isPractice(at, raw.name) ? PRACTICE : {}), ...raw } as Record<string, any>;
   const small = { lines: 40, files: 4, risky: [], ...all.small };
   const problems = [
     ...Object.keys(raw).filter((k) => !known.includes(k)).map((k) => `${k} is not a setting`),
@@ -220,7 +234,7 @@ export function readProject(file: string): Project {
     ...(all.planning === null || isPlanning(all.planning) ? [] : ["planning has tests, a command; lists, cases, scope, gaps, base, bites, hard and seen, true or false; and reader, with the whole numbers files, waiting and minutes"]),
     ...(Array.isArray(all.landChecks) ? all.landChecks : []).filter((c: any) => c?.off !== undefined && !(/^[a-z][a-z-]*$/.test(c.off?.name ?? "") && c.off.name !== "unused-code" && typeof c.off.run === "string" && c.off.run !== "")).map((c: any) => `landChecks: ${JSON.stringify(c)} needs in off a short lowercase name and a run`),
     ...(all.unusedCode === null || (typeof all.unusedCode === "string" && all.unusedCode !== "") ? [] : ["unusedCode is not a command"]),
-    ...(all.guide === null || (typeof all.guide === "object" && !Array.isArray(all.guide) && Object.entries(all.guide).every(([k, v]) => ["first", "then"].includes(k) && typeof v === "string" && v.trim() !== "")) ? [] : ["guide has first and then, each the words to ask for, or is {} for the Guide page alone"]),
+    ...(all.guide === null || all.guide === false || (typeof all.guide === "object" && !Array.isArray(all.guide) && Object.entries(all.guide).every(([k, v]) => ["first", "then"].includes(k) && typeof v === "string" && v.trim() !== "")) ? [] : ["guide has first and then, each the words to ask for, or is false for no Guide page"]),
     ...(all.turn === null || typeof all.turn === "string" ? [] : ["turn is not a command"]),
     ...(typeof all.github === "boolean" ? [] : ["github is not true or false"]),
     ...(typeof all.githubAccount === "boolean" ? [] : ["githubAccount is not true or false"]),
@@ -235,7 +249,7 @@ export function readProject(file: string): Project {
   if (problems.length > 0) throw new Error(`${file}:\n${problems.join("\n")}`);
   const landChecks = all.landChecks.map((c: any) => (typeof c === "string" ? { run: c, paths: ["**"], slow: false } : { paths: ["**"], slow: false, ...c }));
   const preview = all.preview && { folder: ".", paths: ["**"], behind: [], steers: [], sizes: ["1440x900", "390x844", "2560x1440"], scheme: "light", looks: 2, most: 8, minText: 16, network: false, guides: [], also: [], ports: [], ...all.preview, ...(all.preview.access ? { access: resolve(at, all.preview.access) } : {}) };
-  return Object.freeze({ ...all, agents: resolve(at, "agents"), guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
+  return Object.freeze({ ...all, guide: all.guide || null, agents: resolve(at, "agents"), guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
 }
 
 /** Splits a check into a program and its arguments. Quotes group words; anything a shell would act on is refused. */

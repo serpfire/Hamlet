@@ -73,9 +73,10 @@ export const RULES: Rules = Object.freeze({
 });
 
 /** What is put to the owner: the question, what each option does for the people who use the app, in the options' order, what was
-    looked up first, and which part of the rule makes it the owner's. `covers` are changes that go live when the owner picks `go`. */
+    looked up first, and which part of the rule makes it the owner's. `covers` are changes that go live when the owner picks `go`.
+    `closes` are the tracker's items that the answer may finish, which it does when it says what `passes` asks for (finish.ts). */
 export type ForOwner = Readonly<{ about: string; question: string; options: readonly string[]; recommended: string; effects: readonly string[]; checked: string; part: string;
-  covers?: readonly string[]; go?: string }>;
+  covers?: readonly string[]; go?: string; closes?: readonly string[]; passes?: string }>;
 
 /** How the reason starts when the agent itself says so, and when its work failed as before with nothing changed. */
 export const BLOCKED = "the agent says it cannot be done: ", UNCHANGED = "it failed as before, and nothing in it had changed: ";
@@ -446,7 +447,7 @@ export class Engine {
 
   /** The providers an effect uses. */
   private uses(effect: Row): readonly string[] {
-    return ["turn", "reply"].includes(effect.kind) ? [effect.provider] : effect.kind === "chat" ? [this.chatProvider] : effect.kind === "review" || effect.kind === "judge" ? this.reviewProviders : [];
+    return ["turn", "reply"].includes(effect.kind) ? [effect.provider] : effect.kind === "chat" ? [this.chatProvider] : ["review", "judge", "close"].includes(effect.kind) ? this.reviewProviders : [];
   }
 
   /** Ends everything a provider is doing now. Each piece goes back in line and is begun again when it has a plan. */
@@ -713,7 +714,7 @@ What you write here reaches nobody: use one of the two tools.` });
   /** Puts a question to the owner: a builder's choice, or one of the orchestrator's own about a task. It is refused until the homework is in it. */
   askOwner(ask: ForOwner, by = "orchestrator"): string {
     return this.store.tx(() => {
-      const { about, question, options, recommended, effects, checked, part, covers = [], go } = ask;
+      const { about, question, options, recommended, effects, checked, part, covers = [], go, closes = [], passes = "" } = ask;
       const choice = this.store.one("select * from decisions where id = ?", about);
       if (choice && (choice.answer !== null || choice.stage !== "lead")) throw new Refused([`${about} is ${choice.answer !== null ? "already answered" : "with the owner already"}`]);
       const task = this.needTask(choice?.task ?? about);
@@ -724,14 +725,15 @@ What you write here reaches nobody: use one of the two tools.` });
         ...(checked.trim().length >= 20 ? [] : ["checked says what you looked up and what you found: do that first"]),
         ...(/\b(?:I|we) (?:have not|haven't|did not|didn't) (?:check|look|trace|verif|confirm)/i.test(`${question} ${checked}`) ? ["something in it is not checked yet: look it up first, or say plainly that it cannot be known and why"] : []),
         ...(covers.length > 0 && !options.includes(go ?? "") ? ["go is the option that lets those changes go live"] : []),
+        ...(closes.length > 0 && passes.trim().length < 10 ? ["passes says what the answer has to say for the items in closes to be done, with the limit they set"] : []),
         ...covers.filter((c) => !this.store.one("select 1 from tasks where id = ?", c)).map((c) => `no task ${c}`),
       ];
       if (problems.length > 0) throw new Refused(problems);
       const id = choice?.id ?? this.newDecision(task.id);
       if (!choice) this.store.run("insert into decisions (id, task, question, options, recommended, one_way, message) values (?, ?, ?, ?, ?, 1, ?)", id, task.id, question, "[]", recommended, this.post(task.swarm, isSession(by) ? by : "orchestrator", "owner", "question", question, null));
       const held = covers.map((c) => ({ task: c, print: null, core: null, ...this.store.one("select print, core from commits where task = ?", c) }));
-      this.store.run("update decisions set question = ?, options = ?, recommended = ?, one_way = 1, stage = 'owner', effects = ?, checked = ?, part = ?, covers = ?, go = ? where id = ?",
-        question, JSON.stringify(options), recommended, JSON.stringify(effects), checked, part, JSON.stringify(held), go ?? null, id);
+      this.store.run("update decisions set question = ?, options = ?, recommended = ?, one_way = 1, stage = 'owner', effects = ?, checked = ?, part = ?, covers = ?, go = ?, closes = ? where id = ?",
+        question, JSON.stringify(options), recommended, JSON.stringify(effects), checked, part, JSON.stringify(held), go ?? null, closes.length > 0 ? JSON.stringify({ items: closes, passes: passes.trim() }) : null, id);
       if (!choice) this.store.event("decision.asked", id, { oneWay: true, by });
       this.store.event("decision.open", id, { part });
       return id;
@@ -771,6 +773,8 @@ What you write here reaches nobody: use one of the two tools.` });
         this.settle(id, answer, by);
       }
       this.onAnswer(row, answer, by);
+      // What the answer may finish is seen to at once, so that nobody has to ask for it. One that was passed on proves nothing by itself.
+      if (by === "owner" && row.closes) (JSON.parse(row.closes).items as string[]).forEach((item) => this.effect(`close:${id}:${item}`, "close", id, { item }));
       this.schedule();
     });
   }
@@ -784,7 +788,7 @@ What you write here reaches nobody: use one of the two tools.` });
     // What the orchestrator asked for itself comes back to it. Its task's agent did not ask, and may be long done.
     if (row.sender === "orchestrator" || isSession(row.sender)) {
       this.post(row.swarm, by, "orchestrator", "answer", words, row.message);
-      return this.toLead({ by: "harness", text: `[harness] ${told(by)} answered what ${row.sender === "orchestrator" ? "you" : named(row.sender)} asked about ${row.task} (${id}): ${words}\n\nAct on it.` });
+      return this.toLead({ by: "harness", text: `[harness] ${told(by)} answered what ${row.sender === "orchestrator" ? "you" : named(row.sender)} asked about ${row.task} (${id}): ${words}\n\nAct on it.${by === "owner" && row.closes ? ` Hamlet itself sees now whether this finishes ${JSON.parse(row.closes).items.join(", ")}, closes what it does, and tells you.` : row.closes ? ` It was passed on, so it closes none of ${JSON.parse(row.closes).items.join(", ")} by itself.` : ""}` });
     }
     this.post(row.swarm, by === "rule" ? "harness" : by, row.task, "answer", words, row.message);
     const task = this.needTask(row.task);

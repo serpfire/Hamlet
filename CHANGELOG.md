@@ -2,6 +2,19 @@
 
 Every update of Hamlet, the newest first. To get the newest, open **Update Hamlet** in [When something is wrong](docs/7-problems.md).
 
+## 0.6 · December 30, 2026
+
+**Changed**
+
+- To leave out the Guide page, set `"guide": false` in `harness.json`. Leaving `guide` out no longer does that.
+
+**Fixed**
+
+- **Guide**, in the row at the top, is there for everyone who updates, on the practice site and on your own project. Before, only a project set up with 0.4 or later had it.
+- The walkthrough is there on a practice site from before 0.4 too. If you have built something there already, start it from **Guide**, and it leads you through a new change.
+- On such a practice site a small change now waits for your look before it lands, as it does on a new one.
+- In Safari, the box that opens when you select words is as tall as what is in it, and no longer as tall as the window.
+
 ## 0.5 · December 30, 2026
 
 **New**

@@ -265,6 +265,43 @@ export class Repo {
     return new Set(asked.filter(({ ran }) => ran.code === 0).map(({ sha }) => sha));
   }
 
+  /** A commit by its full id, with when it was made and its message. */
+  async commitOf(sha: string): Promise<Readonly<{ sha: string; at: number; words: string }>> {
+    if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new Refused([`${JSON.stringify(sha.slice(0, 60))} is not a commit's id`]);
+    const ran = await this.raw(this.project.repo, ["log", "-1", "--format=%H%n%ct%n%B", `${sha}^{commit}`]);
+    if (ran.code !== 0) throw new Refused([`there is no one commit ${sha} here`]);
+    const [full, at, ...words] = ran.out.split("\n");
+    return { sha: full, at: Number(at) * 1000, words: words.join("\n") };
+  }
+
+  /** Whether a later commit on main took this one back out: by Git's own words, or by Hamlet's for one change or a whole batch. `baseOf` gives
+      what a batch was built on. */
+  async takenBack(sha: string, baseOf: (batch: number) => string | null): Promise<boolean> {
+    const { repo } = this.project, range = `${sha}..${this.upstream}`;
+    const said = lines(await this.git(repo, "log", "--format=%B", "--extended-regexp", "--grep=^(Harness-Revert|Harness-Undo): ", "--grep=^This reverts commit ", "--grep=^Reverts [^ ]*#[0-9]+", range));
+    if (said.length === 0) return false;
+    // The merge that brought it in, and its pull request, can be what was taken out.
+    const next = lines(await this.git(repo, "log", "--merges", "--first-parent", "--ancestry-path", "--reverse", "--format=%H %s", range))[0] ?? "", id = next.slice(0, 40);
+    // The next merge brought it in only when main did not have it just before.
+    const merged = next !== "" && !(await this.holds(`${id}^1`, sha)), inIt = merged ? [sha, id] : [sha];
+    const pull = (merged ? /^\S+ Merge pull request #(\d+) /.exec(next) : /\(#(\d+)\)$/.exec(await this.git(repo, "log", "-1", "--format=%s", sha)))?.[1];
+    // A batch's own head stands before the commits that were taken out of it, and says nothing by itself.
+    const out = (l: string): string => (/^(?:This reverts commit|Harness-Undo:) (.*)$/.exec(l) ?? /^Harness-Revert: batch \d+ \S+ (.*)$/.exec(l))?.[1] ?? "";
+    if (said.some((l) => inIt.some((s) => out(l).includes(s.slice(0, 12))) || (pull !== undefined && new RegExp(`^Reverts \\S*#${pull}\\b`).test(l)))) return true;
+    for (const [, batch, head] of said.flatMap((l) => { const m = /^Harness-Revert: batch (\d+) ([0-9a-f]+) whole$/.exec(l); return m ? [m] : []; })) {
+      const base = baseOf(Number(batch));
+      if ((await this.holds(head, sha)) && !(base && (await this.holds(base, sha)))) return true;
+    }
+    return false;
+  }
+
+  /** Whether this version of the code has that commit in it. */
+  async holds(head: string, sha: string): Promise<boolean> {
+    const ran = await this.raw(this.project.repo, ["merge-base", "--is-ancestor", sha, head]);
+    if (ran.code !== 0 && ran.code !== 1) throw new Error(`${head.slice(0, 9)} could not be read: ${ran.out.trim().slice(-200)}`);
+    return ran.code === 0;
+  }
+
   /** The task's tree made again on current main with its commit's change on top, conflicts left marked for its agent. */
   async redo(task: string, sha: string, needs: readonly string[]): Promise<Readonly<{ path: string; base: string; fits: boolean }>> {
     return this.making(this.tree(task), () => this.again(task, sha, needs));

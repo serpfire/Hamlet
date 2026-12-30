@@ -207,12 +207,12 @@ export class Reviews {
   }
 
   /** One question to the second reader about something that is no change, in a copy of main. Its session is named as a reviewer's, so it
-      holds no tool that changes anything. */
-  async judgeText(ref: string, prompt: string, signal: AbortSignal): Promise<Verdict> {
+      holds no tool that changes anything. `step` is the step its cost belongs to, when it has one. */
+  async judgeText(ref: string, prompt: string, signal: AbortSignal, step = ref): Promise<Verdict> {
     const cwd = await this.repo.at(`judge-${ref.replace(/[^\w-]/g, "-")}`, await this.repo.fetchMain());
     try {
       const { value, tokens } = await this.readAt(`${ref.replace(":", "-")}#0:judge-${this.store.now()}`, this.guard(), prompt, VERDICT, cwd, "Second reader", signal);
-      this.engine.spent(ref, tokens, this.guard().model ?? `${this.guard().provider} default`);
+      this.engine.spent(step, tokens, this.guard().model ?? `${this.guard().provider} default`);
       if (typeof value?.ok !== "boolean" || typeof value.why !== "string") throw new Error("the second reader's reply did not fit the format");
       return value;
     } finally {

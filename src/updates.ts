@@ -107,9 +107,10 @@ export function update(engine: Engine, queue: Queue, needs: readonly Need[], see
     row("bad", "Failed", of("task.failed").map(task)),
     row("bad", "Sent back", of("car.ejected").map(task)),
     // What the orchestrator did on a power of its own is told at once, each use of it, and with why.
-    row("now", "Did by itself", events.filter((e) => e.type === "power.used" && !ON_YES.includes(JSON.parse(e.data).power)).map((e) => ({ title: shortened(JSON.parse(e.data).words, 240), task: e.ref })), Infinity),
+    row("now", "Did by itself", events.filter((e) => e.type === "power.used" && ![...ON_YES, "close-done"].includes(JSON.parse(e.data).power)).map((e) => ({ title: shortened(JSON.parse(e.data).words, 240), task: e.ref })), Infinity),
     // One that was run on the owner's yes is none of its own. How it ends is told by the orchestrator.
     row("now", "On your yes", events.filter((e) => e.type === "power.used" && ON_YES.includes(JSON.parse(e.data).power)).map((e) => ({ title: shortened(JSON.parse(e.data).words, 240) })), Infinity),
+    row("good", "Closed as done", events.filter((e) => e.type === "power.used" && JSON.parse(e.data).power === "close-done").map((e) => ({ title: shortened(JSON.parse(e.data).words, 240) })), Infinity),
     row("good", "Finished", of("swarm.done").map(goal)),
     row("good", "Live", live.map(task)),
     row("good", "Landed", landed.map(task)),

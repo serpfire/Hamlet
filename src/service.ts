@@ -59,6 +59,7 @@ import { Runner } from "./runner.ts";
 import { Search } from "./search.ts";
 import { News, newsTools, updateCommand } from "./news.ts";
 import { changesSetting, Settings } from "./settings.ts";
+import { Finish } from "./finish.ts";
 import { Shelf } from "./shelf.ts";
 import { Accept } from "./accept.ts";
 import { Sources, type Exec } from "./sources.ts";
@@ -111,10 +112,11 @@ const POWER_WORDS: Readonly<Record<Power, string>> = {
   "undo-live": "undo_live takes one live change out when it does harm. Mend forward when that is as quick and nobody is hurt meanwhile.",
   "live-errors": "The live app's errors are read for you, and you hear of what is new or rising. Find the cause, then repair it, freeze deploys, or undo the change it began with. Never write to production, delete there or change billing.",
   "shelve-items": "shelve_item closes or parks a tracker item that the owner decided against, so that nobody builds it later. It needs the owner's own answer, and a second reader who agrees that it covers that item.",
+  "close-done": "close_done closes a tracker item that is finished, on proof: its live commits, or the owner's word. Close each one as soon as it is proven, and never leave finished work open.",
   "live-steps": "live_step runs one step of a fixed list on the live app, and this one is not yours alone: each run needs the owner's own yes to exactly that. Tell the owner how each ended.",
 };
 /** The powers that this project has a use for. */
-const usable = (watched: boolean, steps: boolean, shelves: boolean): Power[] => (Object.keys(POWERS) as Power[]).filter((p) => (p !== "live-errors" || watched) && (p !== "live-steps" || steps) && (p !== "shelve-items" || shelves));
+const usable = (watched: boolean, steps: boolean, shelves: boolean): Power[] => (Object.keys(POWERS) as Power[]).filter((p) => (p !== "live-errors" || watched) && (p !== "live-steps" || steps) && ((p !== "shelve-items" && p !== "close-done") || shelves));
 const powersLine = (store: Store, given: readonly Power[]): string => {
   const on = given.filter((p) => powerOn(store, p));
   return on.length === 0 ? "" : `\n- the owner lets you do these alone. Each use is told to the owner at once as your own act, and none of them may be used to widen what you may do:\n${on.map((p) => `  - ${POWER_WORDS[p]}`).join("\n")}`;
@@ -256,13 +258,13 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   agents.reviews = ports.reviews;
   agents.protects = { project, tree: (task) => repo.tree(task) };
   const watch = project.liveErrors === null ? undefined : new LiveWatch(engine, team, project.liveErrors);
-  const live = new Live(engine, repo, rulings, ports.reviews, zone.enter), shelf = sources.shelves ? new Shelf(engine, sources, rulings, ports.reviews) : undefined, accept = new Accept(engine, learning, rulings, ports.reviews);
+  const live = new Live(engine, repo, rulings, ports.reviews, zone.enter), shelf = sources.shelves ? new Shelf(engine, sources, rulings, ports.reviews) : undefined, finish = shelf && new Finish(engine, project, repo, sources, shelf, rulings, ports.reviews), accept = new Accept(engine, learning, rulings, ports.reviews);
   const powers = usable(watch !== undefined, project.steps !== null, shelf !== undefined);
   team.long = (lookup, question) => live.look(lookup, question);
   const answers = new Pages();
   const tools: ReturnType<typeof makeTools> = {
     ...(news === null ? {} : newsTools(news, tellNews)),
-    ...makeTools(engine, queue, project, plans, learning, previews, sources, closeSession, misfit, rulings, team, progress, planning, watch, live, shelf, accept, settings),
+    ...makeTools(engine, queue, project, plans, learning, previews, sources, closeSession, misfit, rulings, team, progress, planning, watch, live, shelf, accept, settings, finish),
     next_part: { about: "The next part of an answer that was too long for one. The part before it gives its name and number.", args: { answer: { type: "string", about: "the answer's name, such as whats_stuck-3" }, part: { type: "integer", about: "which part" } }, run: (a) => answers.part(a.answer, a.part) },
     // A thumbs up on a question the orchestrator asked is told at once, since it is a yes. On anything else it asks for nothing
     // and starts no turn: the orchestrator hears of it with its next line. A thumbs down is told at once.
@@ -359,7 +361,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     engine.finish(effect.key, () => (question === undefined ? store.event("chat.reply", ORCHESTRATOR, { text: forOwner(words, by === undefined || by === "owner" || failed), ...(hidden ? { from: "harness" } : {}), ...(on ? { on } : {}) }) : engine.answerLead(question, words)));
   };
 
-  const runner = new Runner(engine, ports, { land: (e, signal) => queue.carry(e, signal), prove: (e, signal) => queue.prove(e, signal), unused: (e, signal) => queue.warn(e, signal), red: (e, signal) => queue.red.carry(e.key, signal), line: (e, signal) => queue.line.fit(e, signal), early: (e, signal) => queue.line.early(e, signal), chat, tell: (e) => sources.carry(e), judge: (e, signal) => rulings.carry(e, signal), test: (e, signal) => team.carry(e, signal), look: (e, signal) => live.carryLook(e, signal), live: (e, signal) => live.carryStep(e, signal) });
+  const runner = new Runner(engine, ports, { land: (e, signal) => queue.carry(e, signal), prove: (e, signal) => queue.prove(e, signal), unused: (e, signal) => queue.warn(e, signal), red: (e, signal) => queue.red.carry(e.key, signal), line: (e, signal) => queue.line.fit(e, signal), early: (e, signal) => queue.line.early(e, signal), chat, tell: (e) => sources.carry(e), judge: (e, signal) => rulings.carry(e, signal), test: (e, signal) => team.carry(e, signal), look: (e, signal) => live.carryLook(e, signal), live: (e, signal) => live.carryStep(e, signal), ...(finish ? { close: (e: Row, signal: AbortSignal) => finish.carry(e, signal) } : {}) });
   /** What the owner asks about on the Progress screen. A talk goes on after its subject has left the page, by the name it had. */
   const subject = (on: string): { title: string; shows: string } => {
     const now = progress.about(on), was = now ? undefined : store.one("select json_extract(data, '$.text') text from events where ref = ? and type = 'chat.line' and json_extract(data, '$.on') = ? order by seq desc limit 1", ORCHESTRATOR, on)?.text;

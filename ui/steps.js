@@ -41,9 +41,20 @@ export function seenAt(s, task) {
   return { task, swarms: from < 0 ? ids : ids.slice(from) };
 }
 
+/** Where they begin when they ask for it on the Guide page: on from where they were, or anew once they have been through it or something
+    has landed that it never led them to. `led` is what had landed when they skipped it before they looked. */
+export function beginAt(s, mark) {
+  const { off, ...kept } = { past: [], ...mark }, own = s.shipped.findLast((x) => !kept.past.includes(x.task));
+  // Whether they have been through it does not depend on who is signed in now.
+  if ((!own || own.task === (kept.led ?? kept.task)) && stepOf({ ...s, plans: [] }, kept).name !== "done") return kept;
+  return { past: s.shipped.length > 0 ? s.tasks.map((t) => t.id) : [] };
+}
+
 /** The step to show: its name, and what it is about. `seen` is null, or what stood there when they looked at the first change that
-    landed: its task, and the swarms there were, so that a later one is known for what they asked next. */
-export function stepOf(s, seen) {
+    landed: its task, and the swarms there were, so that a later one is known for what they asked next. Its `past` are the tasks from before
+    they began, which are no part of it. */
+export function stepOf(all, seen) {
+  const past = new Set(seen?.past), s = past.size === 0 ? all : { ...all, tasks: all.tasks.filter((t) => !past.has(t.id)), shipped: all.shipped.filter((x) => !past.has(x.task)) };
   const plans = s.plans.filter((p) => p.provider === "claude"), ready = plans.find((p) => p.signedIn !== false);
   if (plans.length > 0 && !ready) return { name: "sign-in", plan: plans[0].name, command: plans[0].signIn, key: plans[0].key === true };
   if (ready && !plans.some((p) => p.active && p.signedIn !== false)) return { name: "stopped", plan: ready.name };

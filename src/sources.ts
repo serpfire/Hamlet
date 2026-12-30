@@ -25,10 +25,10 @@ export type Settled = Readonly<{ number: string; ok: boolean; said: string }>;
 export type NewItem = Readonly<{ kind: string; title: string; body: string; label: string }>;
 export type Finished = Readonly<{ id: string; title: string; at: number }>;
 export type News = "started" | "landed";
-/** How an item leaves the work without being done (shelf.ts). */
-export type Shelving = "close" | "park" | "later";
+/** How an item leaves the work: decided against or put off (shelf.ts), or done (finish.ts). */
+export type Shelving = "close" | "park" | "later" | "done";
 /** An item with what decides whether it may leave the work. */
-export type Whole = Readonly<{ id: string; title: string; status: string; text: string; openParts: readonly Readonly<{ id: string; status: string }>[] }>;
+export type Whole = Readonly<{ id: string; title: string; status: string; text: string; openParts: readonly Readonly<{ id: string; status: string }>[]; closed?: string | null }>;
 export interface Source {
   readonly name: string;
   /** How one of its items looks when someone writes it, as a pattern. What it matches is what `get` takes. */
@@ -43,6 +43,8 @@ export interface Source {
   /** Takes an item out of the work, with a note that says why, and brings it back. Neither deletes anything. */
   shelve?(id: string, how: Shelving, note: string, until?: string): Promise<void>;
   unshelve?(id: string, how: Shelving, note: string): Promise<void>;
+  /** Writes a comment on an item. */
+  note?(id: string, words: string): Promise<void>;
   /** Every open item with the links it has, for a source that knows what waits on what. */
   pieces?(climb?: boolean): Promise<Piece[]>;
   /** These items and all that is inside them, near or far, open or closed. */
@@ -112,7 +114,7 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       const open = (links: any[], holds: boolean): object[] => (links ?? []).filter((d) => (holds ? HOLDS.includes(d.dependency_type) : d.dependency_type === "parent-child") && !["closed", "tombstone"].includes(d.status)).map((d) => ({ id: d.id, title: d.title, status: d.status }));
       return {
         id: b.id, title: b.title, type: b.issue_type, status: b.status, priority: b.priority, assignee: b.assignee ?? null, updated: b.updated_at, labels: b.labels ?? [], parent: b.parent ?? null,
-        waitsOn: open(b.dependencies, true), openParts: open(b.dependents, false), text: b.description ?? "",
+        waitsOn: open(b.dependencies, true), openParts: open(b.dependents, false), text: [b.description, ...([["Done when", b.acceptance_criteria], ["Design", b.design], ["Notes", b.notes]] as const).map(([name, words]) => (words ? `${name}:\n${words}` : ""))].filter(Boolean).join("\n\n"),
         comments: (b.comments ?? []).map((c: any) => ({ at: c.created_at, by: c.author, text: c.text })), closed: b.close_reason ?? null,
       };
     },
@@ -150,7 +152,7 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       for (let level = [...new Set(ids)]; level.length > 0;) {
         const shown: any[] = [json(await exec("br", ["show", ...level, "--json"], cwd))].flat();
         if (shown.length < level.length) throw new Error(`br showed ${shown.length} of ${level.length} beads, so how far they are cannot be told`);
-        shown.filter((b) => b.status !== "tombstone").forEach((b) => parts.set(b.id, { id: b.id, title: b.title, closed: b.status === "closed", parent: b.parent ?? null, at: b.closed_at ? Date.parse(b.closed_at) : null }));
+        shown.filter((b) => b.status !== "tombstone").forEach((b) => parts.set(b.id, { id: b.id, title: b.title, closed: b.status === "closed", parent: b.parent ?? null, at: b.closed_at ? Date.parse(b.closed_at) : null, reason: b.close_reason ?? null }));
         level = [...new Set(shown.flatMap((b) => (b.dependents ?? []).filter((d: any) => d.dependency_type === "parent-child" && d.status !== "tombstone").map((d: any) => d.id as string)))].filter((id) => !parts.has(id));
       }
       return [...parts.values()];
@@ -167,15 +169,16 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       if (!/^bd-[a-z0-9.]+$/.test(id)) throw new Error(`br did not say which bead it made: ${id.slice(0, 200)}`);
       return id;
     },
-    // Closed even while it waits on another. Its reason never begins as that of work that went live does (finished).
+    // Closed even while it waits on another. Only the reason of one that is done may begin as that of work that went live does (finished).
     shelve: async (id, how, note, until) => {
       await exec("br", ["comments", "add", id, note], cwd);
-      await exec("br", how === "close" ? ["close", id, "--reason", note, "--actor", "harness", "--force"] : ["defer", id, ...(until ? ["--until", until] : []), "--actor", "harness"], cwd);
+      await exec("br", how === "close" || how === "done" ? ["close", id, "--reason", note, "--actor", "harness", "--force"] : ["defer", id, ...(until ? ["--until", until] : []), "--actor", "harness"], cwd);
     },
     unshelve: async (id, how, note) => {
-      await exec("br", [how === "close" ? "reopen" : "undefer", id, "--actor", "harness"], cwd);
+      await exec("br", [how === "close" || how === "done" ? "reopen" : "undefer", id, "--actor", "harness"], cwd);
       await exec("br", ["comments", "add", id, note], cwd);
     },
+    note: async (id, words) => void (await exec("br", ["comments", "add", id, words], cwd)),
     tell: async (id, news, words, builtOn = []) => {
       if (news === "started") {
         // br refuses to claim a bead that waits on another, even for the one who holds it already.
@@ -187,7 +190,9 @@ export function beads(cwd: string, exec: Exec = cli): Source {
         // Even forced, br refuses a claim of what someone else holds.
         return void (await exec("br", ["update", id, "--claim", ...(ours ? ["--force"] : []), "--actor", "harness"], cwd));
       }
-      await exec("br", ["comments", "add", id, words], cwd);
+      const [bead] = [json(await exec("br", ["show", id, "--json"], cwd))].flat(), left = (bead?.dependents ?? []).filter((d: any) => d.dependency_type === "parent-child" && !["closed", "tombstone"].includes(d.status)).map((d: any) => d.id);
+      await exec("br", ["comments", "add", id, `${words}${left.length > 0 ? `. It stays open, since parts of it are not done: ${left.join(", ")}` : ""}`], cwd);
+      if (left.length > 0) return;
       // br passes over a bead that waits on an open one, and says so only in passing. What has landed is done, whatever it waited on.
       await exec("br", ["close", id, "--reason", words, "--actor", "harness", "--force"], cwd);
     },
@@ -491,6 +496,7 @@ export class Sources {
   within = async (id: string): Promise<Part[]> => (await this.shelver!.inside!([id])).filter((p) => p.id !== id);
   shelve = (id: string, how: Shelving, note: string, until?: string): Promise<void> => this.shelver!.shelve!(id, how, note, until);
   unshelve = (id: string, how: Shelving, note: string): Promise<void> => this.shelver!.unshelve!(id, how, note);
+  note = (id: string, words: string): Promise<void> => this.shelver!.note!(id, words);
 
   /** The tracker's items in full, a few at a time, so that what they say fits in one answer. */
   async read(ids: readonly string[], source = this.tracker()): Promise<Whole[]> {

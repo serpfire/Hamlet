@@ -29,7 +29,7 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   // The old link opens the logins, and the page has one entry in the row above. It is short: all but four things are under one fold.
   await page.goto(service.url), await page.goto(`${door.origin}/#plans`);
   await page.getByRole("heading", { name: "Logins" }).waitFor();
-  assert.deepEqual([await page.locator(".top nav a").allInnerTexts(), await page.locator(".top nav [aria-current]").innerText()], [["Today", "Work", "Swarms", "Land queue", "Agents", "Numbers", "Progress", "Memory", "Settings"], "Settings"]);
+  assert.deepEqual([await page.locator(".top nav a").allInnerTexts(), await page.locator(".top nav [aria-current]").innerText()], [["Today", "Work", "Swarms", "Land queue", "Agents", "Numbers", "Progress", "Memory", "Settings", "Guide"], "Settings"]);
   // What Hamlet may do stands there only where Hamlet has the tool for it.
   assert.deepEqual((await page.locator(".settings h2:visible").allInnerTexts()).filter((h) => h !== "What Hamlet may do by itself"), ["New work starts by itself", "Logins", "Theme", "Last changes"]);
   assert.deepEqual([await page.getByRole("button", { name: "Add a Claude plan" }).count(), await page.locator(".settings details").count(), await agents().isVisible()], [0, 1, false]);

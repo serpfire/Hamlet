@@ -111,7 +111,7 @@ export function atWork(store: Store, sessions: readonly Session[], seats: readon
     room: { waiting: queue.length, longest: queue.length === 0 ? null : Math.min(...queue.map((s) => s.at)), mine: queue.filter((s) => [...inHand].some(([id, a]) => belongs(s, id, a))).length },
     users: sessions.filter((s) => s.cpu >= 50 || s.memory >= 4e9).map((s) => ({ what: s.what, task: s.ref.includes("#") ? s.ref.slice(0, s.ref.indexOf("#")) : [...inHand.keys()].find((id) => id.replace("/", "--") === s.ref) ?? null, cpu: s.cpu, memory: s.memory })).sort((a, b) => b.cpu - a.cpu),
     next: ready.filter((r) => !r.blocked).map((r) => r.id), held: ready.filter((r) => r.blocked).length,
-    day: ([["builders", "('turn','reply')"], ["reviewers", "('review','judge')"], ["hamlet", "('chat')"]] as const).map(([who, kinds]) => ({ who, tokens: store.one(`select coalesce(sum(tokens), 0) n from effects where ended >= ? and kind in ${kinds}`, now - DAY)!.n })),
+    day: ([["builders", "('turn','reply')"], ["reviewers", "('review','judge','close')"], ["hamlet", "('chat')"]] as const).map(([who, kinds]) => ({ who, tokens: store.one(`select coalesce(sum(tokens), 0) n from effects where ended >= ? and kind in ${kinds}`, now - DAY)!.n })),
   };
 }
 

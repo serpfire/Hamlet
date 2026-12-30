@@ -2,7 +2,7 @@
 // code finds and a second reader agrees covers this very item, since a card seldom names one. Nothing is deleted, the item
 // says whose answer it was and when, and unshelve_item takes it back. One that is only for later is put off until a day, and
 // Hamlet brings it back then, since the tracker itself leaves it put off for good. While it is away it counts in no area.
-import { blocks } from "./blocks.ts";
+import { blocks, cut } from "./blocks.ts";
 import { Refused, type Engine } from "./engine.ts";
 import { ownerParts, type Later } from "./owners-words.ts";
 import { needPower, usedPower } from "./powers.ts";
@@ -11,7 +11,7 @@ import type { OwnersYes, Rulings } from "./rulings.ts";
 import type { Shelving, Sources, Whole } from "./sources.ts";
 import type { Row } from "./store.ts";
 
-const HOW: Readonly<Record<Shelving, string>> = { close: "closed", park: "parked", later: "put off" };
+const HOW: Readonly<Record<Exclude<Shelving, "done">, string>> = { close: "closed", park: "parked", later: "put off" };
 /** The longest something may be put off. A longer one is parked. */
 const LONGEST_MS = 366 * 86_400_000;
 /** `until` is the day a later one comes back, as YYYY-MM-DD. */
@@ -43,7 +43,7 @@ export class Shelf {
     const day = until && /^\d{4}-\d\d-\d\d$/.test(until) ? Date.parse(`${until}T00:00:00`) : NaN;
     if (how === "later" && !(day > store.now() && day < store.now() + LONGEST_MS)) throw new Refused(["until is a day after today and within a year, as YYYY-MM-DD. For no day at all, use park"]);
     if (how !== "later" && until) throw new Refused(["until goes with later"]);
-    const done = `${HOW[how as Shelving]}${until ? ` until ${until}` : ""}`;
+    const done = `${HOW[how as keyof typeof HOW]}${until ? ` until ${until}` : ""}`;
     if (why.trim().length < 20) throw new Refused(["why says how the owner's answer covers this item"]);
     const yes = this.rulings.yesFor(words, card), was = await this.free(item), later = this.rulings.since(yes.seq);
     const { ok, why: said } = await this.reviews.judgeText(`shelve:${was.id}`, this.question(was, done, why, yes, later), AbortSignal.timeout(this.engine.rules.turnMs));
@@ -90,9 +90,9 @@ export class Shelf {
 
   /** The item, when nothing is in hand on it or inside it: an answer about one item says nothing of its parts. `away` names the parts that
       are not done, which are put off or stand under one that is. */
-  private async free(item: string): Promise<Whole & Readonly<{ away: readonly string[] }>> {
+  async free(item: string, done = false): Promise<Whole & Readonly<{ away: readonly string[] }>> {
     const found = await this.sources.whole(item);
-    if (["closed", "deferred"].includes(found.status)) throw new Refused([`${found.id} is ${found.status} already`]);
+    if (found.status === "closed" || (found.status === "deferred" && !done)) throw new Refused([`${found.id} is ${found.status} already`]);
     const open = found.openParts.filter((p) => p.status !== "deferred");
     if (open.length > 0) throw new Refused([`${found.id} has open parts: ${open.map((p) => p.id).join(", ")}. Shelve those that the owner's answer covers, one by one`]);
     // A part that was put off, or one under it, may have been begun again here.
@@ -108,6 +108,6 @@ export class Shelf {
     return `An item of the project's tracker is taken out of the work only on an answer of the owner. Judge whether the owner's answer below covers this item.
 ok is true only when it is plain that the owner decided that this item is not to be done, or not for now, and that it be ${done}. An answer about other work, about part of the item, or one that the owner took back since is none. When in doubt, ok is false. why: one or two plain sentences.
 
-${blocks([[`The item, which would be ${done}`, `${item.id}: ${item.title}\n\n${item.text.slice(0, 6000)}`], ["Its parts that are put off, which stay so and may come back", item.away.join("\n")], ["What the orchestrator says", why], ...ownerParts(yes, later)])}`;
+${blocks([[`The item, which would be ${done}`, `${item.id}: ${item.title}\n\n${cut(item.text, 12_000)}`], ["Its parts that are put off, which stay so and may come back", item.away.join("\n")], ["What the orchestrator says", why], ...ownerParts(yes, later)])}`;
   }
 }

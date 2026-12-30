@@ -8,3 +8,6 @@ export function blocks(parts: readonly (readonly [heading: string, text: string]
 
 ${parts.map(([heading, text]) => `# ${heading}\n\n<${tag}>\n${text.trim() === "" ? "(nothing)" : text}\n</${tag}>`).join("\n\n")}`;
 }
+
+/** The start of a long text, with how much is left out. */
+export const cut = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most)}\n(${text.length - most} more letters are not shown)` : text);

@@ -706,7 +706,7 @@ test("a bead is claimed when its work starts and closed when it is live, once ea
   assert.match(await h.sources.ask("bead", ["bd-1"]), /source to the item[\s\S]*## bead:bd-1 Add a\n\nthe brief/);
   h.engine.createSwarm("s", "g", [{ ...task("a"), source: "bead:bd-1" }]);
   await h.runner.untilIdle();
-  assert.deepEqual(calls.map((c) => c.split(" ").slice(0, 3).join(" ")), ["br show bd-1", "br show bd-1", "br show bd-1", "br update bd-1", "br comments add", "br close bd-1"]);
+  assert.deepEqual(calls.map((c) => c.split(" ").slice(0, 3).join(" ")), ["br show bd-1", "br show bd-1", "br show bd-1", "br update bd-1", "br show bd-1", "br comments add", "br close bd-1"]);
   assert.deepEqual(h.sources.attention(), []);
 });
 

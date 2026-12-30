@@ -25,7 +25,6 @@ export function firstSettings(name: string, repo: string, has: Readonly<{ codex:
     quickChecks: quick, landChecks: [...quick, ...tests],
     reviewers: [{ name: "general", provider: "claude", focus: "Look for real defects: wrong or missing behaviour, and what the change breaks.", paths: ["**"] }],
     ...(has.github ? { sources: ["issue", "pull"] } : {}),
-    guide: {},
     rules: { slots: 2, providers: { claude: 2, ...(has.codex ? { codex: 1 } : {}) } },
   };
 }

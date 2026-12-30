@@ -105,6 +105,6 @@ export function gather(store: Reader, commits: readonly Commit[] | null, from: n
   const told = store.one(`select coalesce(sum(json_extract(data, '$.tokens') - json_extract(data, '$.fresh')), 0) cached, coalesce(sum(json_extract(data, '$.fresh') - json_extract(data, '$.said')), 0) fresh, coalesce(sum(json_extract(data, '$.said')), 0) written from events where ${BY_TYPE} and type = 'worker.turn' and at >= ? and at < ? and json_extract(data, '$.fresh') is not null`, from, to)!;
   // Reading a plan is no step of a task, so its tokens stand with what was read.
   const plans = store.one(`select coalesce(sum(json_extract(data, '$.tokens')), 0) n from events where ${BY_TYPE} and type = 'planning.read' and at >= ? and at < ?`, from, to)!.n;
-  const building = sum("turn", "reply", "check"), reviewing = sum("review", "judge") + plans, orchestrator = sum("chat");
+  const building = sum("turn", "reply", "check"), reviewing = sum("review", "judge", "close") + plans, orchestrator = sum("chat");
   return { from, to, all, finished: all.filter((t) => t.live >= from), landings, tokens: { building, reviewing, orchestrator, other: sum(...spent.map((s) => s.kind)) + plans - building - reviewing - orchestrator, told: { cached: told.cached, fresh: told.fresh, written: told.written } } };
 }

@@ -23,7 +23,7 @@ Only `name`, `repo` and `work` are required. Paths are read from where the file 
 | `deploys` | `[]` | What to run after a landing. [More](3-your-project.md#put-it-live) |
 | `guides` | none | Files of yours for the agents: every one gets those in `rules`, and may open those in `skills`. [More](3-your-project.md#tell-every-agent-your-rules) |
 | `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. Hamlet starts no issue [until you choose](2-everyday-use.md#work-from-github-issues) |
-| `guide` | none | `{}` shows the **Guide** page. With `first`, the words of a change to ask for, it also leads someone new through that change, and `then` is what it offers next. Today then leaves out a provider that nobody is signed in to |
+| `guide` | `{}` | The **Guide** page. `false` takes it away. With `first`, the words of a change to ask for, it also leads someone new through that change, and `then` is what it offers next. Today then leaves out a provider that nobody is signed in to |
 | `apiKeys` | `[]` | `["claude"]` to pay by API key. [More](6-safety-and-cost.md#paying-for-claude) |
 
 ## On the Settings page
