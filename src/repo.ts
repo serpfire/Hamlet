@@ -1,7 +1,7 @@
 // Git: one worktree per task, one commit per task, and the moves the land queue makes. Only this service commits or pushes.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { cleanEnv, guarded, run, type Ran } from "./exec.ts";
 import { Refused } from "./engine.ts";
@@ -19,6 +19,22 @@ const CODE = ["js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx", "vue", "svel
 
 const slug = (task: string): string => task.replace("/", "--");
 const lines = (text: string): string[] => text.split("\n").filter((l) => l !== "");
+
+/** A file's name for `git add`, with nothing in it read as a pattern. Said with each name, so that a guard around Git sees it too. */
+const literal = (file: string): string => `:(literal)${file}`;
+/** The most bytes of names that one command is given. Linux takes far more, and a Mac 1 MB with the environment in it. */
+const MOST_NAMED = 200_000;
+const handfuls = (files: readonly string[]): string[][] => {
+  const all: string[][] = [];
+  let room = 0;
+  for (const f of files) {
+    const size = Buffer.byteLength(f) + 1;
+    if (size > room) (all.push([]), (room = MOST_NAMED));
+    all.at(-1)!.push(f);
+    room -= size;
+  }
+  return all;
+};
 
 /** What git answers is used as data, where a cut list or diff reads as a whole one, so far more is kept than of a test's output. */
 const MOST_KEPT = 50_000_000;
@@ -72,7 +88,7 @@ export class Repo {
 
   async git(cwd: string, ...args: string[]): Promise<string> {
     const ran = await this.raw(cwd, args);
-    if (ran.code !== 0) throw new GitError(`git ${args.join(" ")} (exit ${ran.code}): ${ran.out.trim().slice(-1500)}`);
+    if (ran.code !== 0) throw new GitError(`git ${args.join(" ").slice(0, 300)} (exit ${ran.code}): ${ran.out.trim().slice(-1500)}`);
     return ran.out.trimEnd();
   }
 
@@ -87,10 +103,40 @@ export class Repo {
     return (await this.git(path, "ls-files", "-z", "--others", "--exclude-standard")).split("\0").filter((f) => f !== "" && stands(f));
   }
 
-  /** Puts all that a worktree holds in its index. */
+  /** What a worktree holds other than its index does: files that are gone from it, and all others. A name that is in neither place is not
+      given, since Git fails on it. */
+  private async unstaged(path: string): Promise<Readonly<{ gone: string[]; there: string[] }>> {
+    const kept = new Set(await this.standIns(path)), args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"];
+    const ran = await this.raw(path, args);
+    if (ran.code !== 0) throw new GitError(`git ${args.join(" ")} (exit ${ran.code}): ${ran.out.trim().slice(-1500)}`);
+    // Two letters and a space come before each name. The second letter is for the worktree against the index.
+    const all = ran.stdout.split("\0").filter((e) => e !== "" && e[1] !== " " && !kept.has(e.slice(3)));
+    // One in a conflict is left to `add`, which settles it as the file stands.
+    const isGone = (e: string): boolean => e[1] === "D" && e[0] !== "U" && e[0] !== "D";
+    return { gone: all.filter(isGone).map((e) => e.slice(3)), there: all.filter((e) => !isGone(e)).map((e) => e.slice(3)) };
+  }
+
+  /** Puts all that a worktree holds in its index. Each file is named, and as an argument, since a machine may have a guard around Git that
+      refuses to stage a whole tree at once, or a list that it cannot read. What is gone is taken out first and by itself: a folder or a link
+      may stand in its place now, and `add` would go into the one and fail on the other. Files may come and go meanwhile, as a dev server's
+      do, and then what is there now is taken instead. The taking out is by force, since Git else refuses
+      what an earlier look had staged. With `--cached` no file is touched. */
   private async addAll(path: string): Promise<void> {
-    const kept = await this.standIns(path);
-    await this.git(path, "add", "--all", ...(kept.length > 0 ? ["--", ".", ...kept.map((f) => `:(exclude,literal)${f}`)] : []));
+    let work = await this.unstaged(path);
+    for (let tries = 1; ; tries += 1) {
+      try {
+        for (const some of handfuls(work.gone.map(literal))) await this.git(path, "rm", "--quiet", "--cached", "--force", "--ignore-unmatch", "--", ...some);
+        for (const some of handfuls(work.there.map(literal))) await this.git(path, "add", "--", ...some);
+        if (work.gone.length === 0 || tries === 3) return;
+        // One that came back before it was taken out is there, and no longer in the index.
+        work = await this.unstaged(path);
+        if (work.gone.length + work.there.length === 0) return;
+      } catch (error) {
+        const now = await this.unstaged(path);
+        if (tries === 3 || JSON.stringify(now) === JSON.stringify(work)) throw error;
+        work = now;
+      }
+    }
   }
 
   private get upstream(): string {
@@ -273,13 +319,17 @@ export class Repo {
 
   /** The task's work as one commit on its base, or null when it changed nothing. */
   async seal(task: string, base: string, message: string): Promise<string | null> {
-    const path = this.tree(task);
+    return this.sealAt(this.tree(task), base, message, `refs/harness/task/${slug(task)}`);
+  }
+
+  /** All that a worktree holds as one commit on its base, kept by `ref`. Null when that is nothing new. */
+  private async sealAt(path: string, base: string, message: string, ref: string): Promise<string | null> {
     await this.addAll(path);
     const tree = await this.git(path, "write-tree");
     if (tree === (await this.git(path, "rev-parse", `${base}^{tree}`))) return null;
     const sha = await this.git(path, "commit-tree", tree, "-p", base, "-m", message);
     await this.git(path, "reset", "--quiet", "--soft", sha);
-    await this.git(path, "update-ref", `refs/harness/task/${slug(task)}`, sha);
+    await this.git(path, "update-ref", ref, sha);
     return sha;
   }
 
@@ -389,7 +439,7 @@ export class Repo {
   /** Stages these files. Those of them that are now other than in the worktree's commit. */
   async stage(path: string, files: readonly string[]): Promise<string[]> {
     const there = files.filter((f) => existsSync(join(path, f)));
-    if (there.length > 0) await this.git(path, "--literal-pathspecs", "add", "--force", "--", ...there);
+    if (there.length > 0) await this.git(path, "add", "--force", "--", ...there.map(literal));
     return lines(await this.git(path, "--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "HEAD", "--", ...files));
   }
 
@@ -423,6 +473,29 @@ export class Repo {
   /** Clears away the worktrees whose name begins so, which a run that was cut off left behind. Only for the start, when none is in use. */
   async sweep(prefix: string): Promise<void> {
     for (const name of readdirSync(this.trees).filter((n) => n.startsWith(prefix))) await this.clear(join(this.trees, name));
+  }
+
+  /** Saves a file of Hamlet's own as an agent's work is saved, in a worktree of its own, so that a computer that refuses it says so before an
+      agent has worked for nothing. What refused it, or null. */
+  async cannotSave(): Promise<string | null> {
+    // A name that nobody can have taken, by a link that leads elsewhere either.
+    const path = join(this.trees, "trial-save"), { repo } = this.project, file = `trial [save] ${randomUUID()}.txt`, ref = "refs/harness/trial-save";
+    try {
+      const had = await this.raw(repo, ["rev-parse", "--verify", "--quiet", `${this.upstream}^{commit}`]), at = had.code === 0 ? had.stdout.trim() : await this.fetchMain();
+      await this.fresh(path, at);
+      writeFileSync(join(path, file), "Hamlet tries whether it can save work here.\n", { flag: "wx" });
+      await this.addAll(path);
+      // The project may ignore such a file, and then nothing was tried yet.
+      await this.stage(path, [file]);
+      await this.sealAt(path, at, "a trial", ref);
+      // No part of saving, so what goes wrong here refuses no work.
+      await this.git(repo, "update-ref", "-d", ref).catch((error) => console.error("the commit of the trial save:", error));
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    } finally {
+      await this.clear(path).catch((error) => console.error("the worktree of the trial save:", error));
+    }
   }
 
   async drop(path: string): Promise<void> {

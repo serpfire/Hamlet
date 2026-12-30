@@ -170,7 +170,7 @@ async function body(request: IncomingMessage): Promise<any> {
   }
 }
 
-export async function start(file: string, options: Readonly<{ port?: number; workers?: Readonly<Record<string, Worker>>; exec?: Exec; /** Gives the GitHub sign-in in a test, where gh is not asked. */ signIn?: () => string; /** Stands in for the download's own changelog and the public one, in a test. */ news?: Readonly<{ folder: string; get: (signal: AbortSignal) => Promise<string> }> }> = {}): Promise<Service> {
+export async function start(file: string, options: Readonly<{ port?: number; /** How long until what this computer refused is tried again, in a test. */ trialMs?: number; workers?: Readonly<Record<string, Worker>>; exec?: Exec; /** Gives the GitHub sign-in in a test, where gh is not asked. */ signIn?: () => string; /** Stands in for the download's own changelog and the public one, in a test. */ news?: Readonly<{ folder: string; get: (signal: AbortSignal) => Promise<string> }> }> = {}): Promise<Service> {
   const project: Project = readProject(file), faults = agentProblems(project);
   if (faults.length > 0) throw new Error(`The agents' instructions:\n${faults.join("\n")}`);
   mkdirSync(project.work, { recursive: true });
@@ -444,7 +444,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
     decisions: store.all("select d.*, t.title from decisions d join tasks t on t.id = d.task order by d.rowid desc limit 200").map((d) => ({ ...d, who: d.by === null ? null : named(d.by) })),
     cars: store.all("select c.*, t.title from cars c join tasks t on t.id = c.task order by case c.state when 'batched' then 0 when 'queued' then 1 when 'held' then 2 when 'ejected' then 3 else 4 end, c.rank desc, c.rowid"),
     batches: store.all("select * from batches order by id desc limit 30"),
-    powers: powersNow(store), paused: queue.paused, frozen: queue.frozen, owed: queue.owed, focus: engine.focus, crowded, noGithub: noRelay ?? account?.problem() ?? null, testsWait: zone.waiting(), main: project.rules.mainProvider, tracks: project.track !== null, resting: Object.fromEntries(engine.resting()), needs: needs(engine, queue, sources).map((n) => ({ ...n, seen: n.task !== undefined && looks !== undefined && looks.stands(n.task) })), status: status(engine, queue), when: queue.forecast(),
+    powers: powersNow(store), paused: queue.paused, frozen: queue.frozen, owed: queue.owed, focus: engine.focus, crowded: engine.crowded(), noGithub: noRelay ?? account?.problem() ?? null, testsWait: zone.waiting(), main: project.rules.mainProvider, tracks: project.track !== null, resting: Object.fromEntries(engine.resting()), needs: needs(engine, queue, sources).map((n) => ({ ...n, seen: n.task !== undefined && looks !== undefined && looks.stands(n.task) })), status: status(engine, queue), when: queue.forecast(),
     plans: plans.list(), screens: store.all("select l.task, t.title, t.state, max(l.look) looks, max(l.at) at from looks l join tasks t on t.id = l.task group by l.task order by at desc limit 12").map((x) => ({ ...x, tour: tourOf(engine, x.task), settled: settled(engine, x.task), waits: engine.looking(x.task) })), also: looks ? Object.fromEntries(store.all("select distinct l.task from looks l join tasks t on t.id = l.task where t.state != 'dropped'").map((l) => [l.task, looks.also(l.task)]).filter(([, a]) => a.length > 0)) : {}, asleep: asleep(store),
     cleared: store.all("select e.at, e.ref task, e.data, t.title from events e join tasks t on t.id = e.ref where e.type = 'change.settled' and (json_extract(e.data, '$.by') = 'orchestrator' or json_extract(e.data, '$.by') glob 'session:*') order by e.seq desc limit 12").map((e) => { const { words: why, by } = JSON.parse(e.data); return { at: e.at, task: e.task, title: e.title, why: by === "orchestrator" ? why : `By ${named(by)}: ${why}` }; }),
     spend: store.all("select substr(e.ref, 1, instr(e.ref, '#') - 1) task, sum(json_extract(e.data, '$.tokens')) tokens, sum(json_extract(e.data, '$.turns')) turns, sum(json_extract(e.data, '$.ms')) ms from events e where e.type in ('worker.turn', 'worker.review') group by 1"),
@@ -644,7 +644,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
   port = (server.address() as { port: number }).port;
 
   let crowded: string | null = null;
-  engine.crowded = () => crowded;
+  engine.crowded = () => (engine.cannotSave === null ? crowded : "this computer refuses to save work");
   const feel = async (): Promise<void> => {
     const was = crowded;
     zone.line = tune(store, project.room.loadPerCore);
@@ -678,6 +678,22 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
   const pulse = setInterval(() => void feel().catch((error) => console.error("machine:", error)), 15_000);
 
   await repo.sweep(BARE).catch((error) => console.error("worktrees:", error));
+  // Before the first agent starts, and then every minute for as long as it cannot be done.
+  let trying: Promise<void> | null = null;
+  const trySave = (): Promise<void> => (trying ??= trial().finally(() => (trying = null)));
+  const trial = async (): Promise<void> => {
+    const was = engine.cannotSave, now = await repo.cannotSave();
+    engine.cannotSave = now;
+    // Only a turn for the better or the worse is news. The words of one refusal may differ each time, as by the id of a commit.
+    if ((now === null) === (was === null)) return;
+    if (now === null) store.tx(() => (store.event("machine.saves", "service"), engine.schedule()));
+    else (console.error("work cannot be saved on this computer:", now), store.event("machine.cannot-save", "service", { why: now.slice(0, 2000) }));
+  };
+  await trySave();
+  // What stops one task's save stops them all, so a step that broke twice is followed by a trial too.
+  runner.trial = async () => (await trySave(), engine.cannotSave);
+  runner.againMs = options.trialMs ?? runner.againMs;
+  const saving = setInterval(() => { if (engine.cannotSave !== null) trySave().catch((error) => console.error("trial save:", error)); }, options.trialMs ?? 60_000);
   engine.recover();
   store.tx(() => queue.next());
   void rulings.refresh().catch((error) => console.error("held changes:", error));
@@ -717,6 +733,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
       clearInterval(order);
       clearInterval(signIn);
       clearInterval(pulse);
+      clearInterval(saving);
       clearInterval(sessionPulse);
       clearInterval(sweep);
       clearInterval(versions);
@@ -725,6 +742,7 @@ export async function start(file: string, options: Readonly<{ port?: number; wor
       plans.stop();
       runner.halt();
       await running;
+      await trying;
       await previews?.close();
       await looks?.close();
       await github?.close();

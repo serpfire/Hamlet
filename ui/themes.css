@@ -22,28 +22,6 @@
 /* The mark is a picture in one colour, so it is cut out of the theme's own. */
 :root[data-theme] .mark img { width: 32px; object-position: -99px; background: var(--accent); mask: url("/hamlet.svg") center / contain no-repeat; }
 
-:root[data-theme="graphite"] {
-  color-scheme: dark;
-  --bg: #1b1c1f;
-  --deep: #151619;
-  --panel: #26282c;
-  --raise: #383b41;
-  --chat: #202125;
-  --hover: #303338;
-  --line: #7d828c;
-  --rule: #303237;
-  --ink: #dcdee2;
-  --bright: #fafafa;
-  --mute: #a9adb6;
-  --accent: #f0b35a;
-  --on-accent: #1c1204;
-  --good: #7fd6a0;
-  --warn: #f2d15c;
-  --bad: #ff9488;
-  --add: #1f3d2d;
-  --del: #4a2726;
-}
-
 :root[data-theme="daylight"] {
   color-scheme: light;
   --bg: #f5f7fb;
@@ -109,3 +87,190 @@
   --add: #00401c;
   --del: #5c0f14;
 }
+
+/* Four looks, each light and dark. Their greys are cool: a warm accent mixed into grey turns brown. */
+:root[data-theme="snow"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --deep: #ffffff;
+  --panel: #f5f6f8;
+  --raise: #e7eaef;
+  --chat: #ffffff;
+  --hover: #eef0f4;
+  --line: #7c8594;
+  --rule: #e4e7ec;
+  --ink: #2b303a;
+  --bright: #0c0f14;
+  --mute: #596170;
+  --accent: #0a5fd6;
+  --on-accent: #ffffff;
+  --good: #0c6b3c;
+  --warn: #c03000;
+  --bad: #bb1840;
+  --add: #d9f3e3;
+  --del: #fde0e6;
+}
+
+:root[data-theme="snow-dark"] {
+  color-scheme: dark;
+  --bg: #17191d;
+  --deep: #121417;
+  --panel: #202329;
+  --raise: #30353d;
+  --chat: #1b1e22;
+  --hover: #292d34;
+  --line: #737b87;
+  --rule: #2a2e35;
+  --ink: #d8dce2;
+  --bright: #f7f9fb;
+  --mute: #a5adb9;
+  --accent: #8ab8ff;
+  --on-accent: #07142a;
+  --good: #6fd6a0;
+  --warn: #ffd84d;
+  --bad: #ff92a3;
+  --add: #163a2b;
+  --del: #4a2330;
+}
+
+:root[data-theme="ink"] {
+  color-scheme: light;
+  --bg: #f2f3f5;
+  --deep: #ffffff;
+  --panel: #ffffff;
+  --raise: #e6e8ec;
+  --chat: #ffffff;
+  --hover: #e9ebef;
+  --line: #767c86;
+  --rule: #dcdfe4;
+  --ink: #2a2d33;
+  --bright: #0a0b0d;
+  --mute: #555b65;
+  --accent: #10151f;
+  --on-accent: #ffffff;
+  --good: #0b6638;
+  --warn: #c03000;
+  --bad: #b5173d;
+  --add: #d7f2e1;
+  --del: #fcdde4;
+  --checked: #4f7fcb;
+}
+
+:root[data-theme="ink-dark"] {
+  color-scheme: dark;
+  --bg: #0d0e10;
+  --deep: #08090a;
+  --panel: #17191c;
+  --raise: #2a2d32;
+  --chat: #111215;
+  --hover: #212429;
+  --line: #757b85;
+  --rule: #24272c;
+  --ink: #d6d9de;
+  --bright: #ffffff;
+  --mute: #a6acb6;
+  --accent: #f3f5f7;
+  --on-accent: #0d0e10;
+  --good: #74dba6;
+  --warn: #ffe066;
+  --bad: #ff95a6;
+  --add: #12382a;
+  --del: #481f2c;
+  --checked: #6f9be0;
+}
+
+:root[data-theme="iris"] {
+  color-scheme: light;
+  --bg: #f8f7fd;
+  --deep: #ffffff;
+  --panel: #f1effc;
+  --raise: #e6e2f9;
+  --chat: #ffffff;
+  --hover: #ebe8fa;
+  --line: #7f78a8;
+  --rule: #dfdbf1;
+  --ink: #322e4a;
+  --bright: #151129;
+  --mute: #59537a;
+  --accent: #5b35d5;
+  --on-accent: #ffffff;
+  --good: #10633a;
+  --warn: #be3000;
+  --bad: #b0153c;
+  --add: #d6f1df;
+  --del: #fbdce4;
+}
+
+:root[data-theme="iris-dark"] {
+  color-scheme: dark;
+  --bg: #1b1b22;
+  --deep: #15151b;
+  --panel: #24242d;
+  --raise: #353542;
+  --chat: #1f1f27;
+  --hover: #2d2d38;
+  --line: #7c7b90;
+  --rule: #2e2e39;
+  --ink: #dcdce4;
+  --bright: #f8f8fc;
+  --mute: #aaaaba;
+  --accent: #b0abff;
+  --on-accent: #12102a;
+  --good: #78dba6;
+  --warn: #ffd95c;
+  --bad: #ff96a8;
+  --add: #1a3a30;
+  --del: #49242f;
+}
+
+:root[data-theme="bluebird"] {
+  color-scheme: light;
+  --bg: #f5f8fa;
+  --deep: #ffffff;
+  --panel: #ffffff;
+  --raise: #e1e8ed;
+  --chat: #ffffff;
+  --hover: #e8eef2;
+  --line: #758795;
+  --rule: #e1e8ed;
+  --ink: #14171a;
+  --bright: #14171a;
+  --mute: #526370;
+  --accent: #0069ab;
+  --on-accent: #ffffff;
+  --good: #0b683c;
+  --warn: #be3000;
+  --bad: #b5154a;
+  --add: #d8f3e3;
+  --del: #fcdee7;
+}
+
+:root[data-theme="bluebird-dark"] {
+  color-scheme: dark;
+  --bg: #15202b;
+  --deep: #10171e;
+  --panel: #192734;
+  --raise: #22303c;
+  --chat: #15202b;
+  --hover: #1e2c38;
+  --line: #71869a;
+  --rule: #2c3a47;
+  --ink: #dfe6ec;
+  --bright: #ffffff;
+  --mute: #92a3b0;
+  --accent: #1da1f2;
+  --on-accent: #07131c;
+  --good: #2fd47a;
+  --warn: #ffd24d;
+  --bad: #ff86a5;
+  --add: #123f38;
+  --del: #4a2436;
+}
+
+/* The first blue of Twitter, which is too light for words on white, so the ones to read have a deeper one. */
+:root[data-theme="bluebird"] .mark img { background: #1da1f2; }
+
+/* Cards are white in these two, and so are the top row and the chat, where a box takes a tint to be seen. One in the owner's own message,
+   which has a tint already, stays white. */
+:root:is([data-theme="ink"], [data-theme="bluebird"]) :is(.top, .well.chat, .asking) { --panel: var(--hover); }
+:root:is([data-theme="ink"], [data-theme="bluebird"]) .chat > .me { --panel: var(--deep); }

@@ -148,5 +148,5 @@ test("the page puts the owner's first, then what is odd, and each change in one 
   assert.equal(headline(hands), "2 waiting for an answer, 1 waiting for room to test, 3 being built, 1 between two steps and 1 stopped.");
   assert.equal(headline([]), "Nothing is being worked on.");
   assert.equal(stands(h("r", "review", { reviewers: ["ux", "new-one"] })), "Being reviewed for how it looks and works and new-one");
-  assert.deepEqual([held({ crowded: "x", resting: {} }), held({ crowded: null, resting: { claude: "y" } }), held({ crowded: null, resting: {} })], ["No new work starts until this computer is less busy.", "No new work starts until Claude has a plan with room.", null]);
+  assert.deepEqual([held({ crowded: "x", resting: {} }), held({ crowded: null, resting: { claude: "y" } }), held({ crowded: null, resting: {} })], ["No new work starts now: x.", "No new work starts until Claude has a plan with room.", null]);
 });

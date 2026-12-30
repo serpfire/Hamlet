@@ -35,9 +35,9 @@ The prompts are starting points and have not each been tried. Read what comes ba
 
 ## Change the colors
 
-On **Settings**, under **Theme**, pick one of five: Navy, Graphite, Daylight, Paper or High contrast. **Match this computer** changes between Navy and Daylight with your system's light and dark setting.
+On **Settings**, under **Theme**, pick one: Navy, Daylight, Paper or High contrast, or one of four looks that each come light and dark: Snow, Ink, Iris and Bluebird. **Match this computer** changes between Navy and Daylight with your system's light and dark setting.
 
-![Today in four themes: Graphite, Daylight, Paper and High contrast](images/themes.png)
+![Today in four themes: Snow, Bluebird, Ink dark and Iris dark](images/themes.png)
 
 The choice is kept in the browser you are in, for one address. Two projects on different ports can have different themes, which is a quick way to tell them apart.
 

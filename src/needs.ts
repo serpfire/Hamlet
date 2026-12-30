@@ -86,6 +86,11 @@ export function needs(engine: Engine, queue: Queue, sources?: Sources): Need[] {
   const { store } = engine, stop = queue.stop, broken = queue.broken, red = redOnMain(store);
   return [
     ...store.all("select * from decisions where answer is null and stage = 'owner' order by rowid").map((d) => decision(engine, d)),
+    ...(engine.cannotSave === null ? [] : [{
+      id: "save", title: "This computer refuses to save work.", why: `So no agent starts, and finished work waits to be checked. Nothing is lost. Hamlet tried to save a file of its own, and this is the answer: ${brief(engine.cannotSave)}`, more: engine.cannotSave,
+      choices: [{ label: "Ask what to repair", does: "The orchestrator says what refused it and what you can do.", recommended: true, say: `Hamlet tried to save a file of its own on this computer, and could not:\n${engine.cannotSave}\nTell me in plain words what refused it and what I can do about it.` }],
+      otherwise: "Hamlet tries again every minute, and all of it goes on by itself once work can be saved.",
+    }]),
     ...(stop === null ? [] : [{
       id: "queue", title: "Finished work has stopped going live.", why: `Batch ${stop.batch} was tried ${some(stop.tries, "time", "times")}, and ${stop.why}. ${stop.landed ? "Its code is on main, but may not be live." : "None of it landed, and nothing is lost."}`, more: stop.more,
       choices: [

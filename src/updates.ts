@@ -66,7 +66,7 @@ export function status(engine: Engine, queue: Queue): string {
     ...(batch ? [`${JSON.parse(batch.cars).length} ${STEPS[batch.state] ?? batch.state}`] : []),
   ];
   const resting = [...engine.resting()], crowded = engine.crowded();
-  const how = queue.stop !== null ? "Landing has stopped" : resting.length > 0 ? `${resting[0][0] === "claude" ? "Claude" : "Codex"} is waiting for a plan` : queue.paused !== null ? "Landing is paused" : workPaused(store) ? "New work is paused" : parts.length === 0 ? "Idle" : crowded !== null ? "Working, and holding new tasks until this computer is less busy" : "Working normally";
+  const how = queue.stop !== null ? "Landing has stopped" : resting.length > 0 ? `${resting[0][0] === "claude" ? "Claude" : "Codex"} is waiting for a plan` : queue.paused !== null ? "Landing is paused" : workPaused(store) ? "New work is paused" : engine.cannotSave !== null ? "Work waits until this computer can save it" : parts.length === 0 ? "Idle" : crowded !== null ? "Working, and holding new tasks until this computer is less busy" : "Working normally";
   return `${how}${parts.length > 0 ? `: ${parts.join(", ")}` : how === "Idle" ? ": nothing is being worked on" : ""}.`;
 }
 

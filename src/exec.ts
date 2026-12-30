@@ -104,8 +104,8 @@ export function run(command: string, args: readonly string[], opts: Readonly<{ c
     let stopped = false;
     // Cut only now and then, since each cut copies all that is kept.
     const ended = (text: string): string => (text.length > 2 * keep ? text.slice(-keep) : text);
-    const add = (chunk: Buffer): void => {
-      out = ended(out + chunk.toString());
+    const add = (chunk: string): void => {
+      out = ended(out + chunk);
     };
     // The whole process group goes, so a stopped test run leaves no children behind.
     const stop = (): void => {
@@ -119,7 +119,9 @@ export function run(command: string, args: readonly string[], opts: Readonly<{ c
         if (code === "EPERM") child.kill("SIGKILL");
       }
     };
-    child.stdout.on("data", (chunk: Buffer) => ((stdout = ended(stdout + chunk.toString())), add(chunk)));
+    // A letter of several bytes may be cut in two by a chunk's end, so the stream puts it together.
+    child.stdout.setEncoding("utf8"), child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => ((stdout = ended(stdout + chunk)), add(chunk)));
     child.stderr.on("data", add);
     child.stdin.on("error", () => {});
     child.stdin.end(opts.input ?? "");

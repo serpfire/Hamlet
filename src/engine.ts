@@ -34,6 +34,8 @@ export type CheckResult = Readonly<{ ok: boolean; failures: readonly string[]; n
   free?: boolean | string;
   /** It changes how a screen looks by more than a nudge. */
   screen?: boolean;
+  /** What this computer refuses, so that nothing can be checked now. The check waits until it can be done. */
+  refused?: string;
   /** The exact code that failed. Left out where the failure is not about the code as it stands. */
   tree?: string }>;
 /** `send` goes back to the builder. `stuck` is still open after its fix, so it needs someone to decide. Neither: it passed. */
@@ -129,6 +131,8 @@ export class Engine {
   onAnswer: (decision: Row, answer: string, by: string) => void = () => {};
   /** Why this machine should not start more work now, or null. Set by the service. */
   crowded: () => string | null = () => null;
+  /** What refuses it when this computer cannot save an agent's work, or null. No turn and no check begins meanwhile. Set by the service. */
+  cannotSave: string | null = null;
   /** Called after a message reaches a task that is mid-turn, so a worker that can take it now does. */
   onMail: (task: string) => void = () => {};
   /** How long an attempt's session has done no work at all, or null when that is not known. Set by the service. */
@@ -828,7 +832,7 @@ What you write here reaches nobody: use one of the two tools.` });
       const alone = this.store.all("select distinct kind from effects where kind in ('test', 'look', 'live') and state = 'started'").map((e) => e.kind);
       const found = this.store.all(`select e.*, a.provider from effects e left join attempts a on a.id = e.ref where e.state = 'pending'
         order by case when e.kind != 'chat' then 2 when coalesce(json_extract(e.data, '$.by'), '') = 'owner' then 0 when ${OF_BUILDER} then ? else 2 end, e.rowid`, !talking && this.othersTurn() ? 3 : 1)
-        .find((e) => !(e.kind === "chat" && talking) && !alone.includes(e.kind) && !this.uses(e).some((p) => out.has(p)));
+        .find((e) => !(e.kind === "chat" && talking) && !(this.cannotSave !== null && ["turn", "check"].includes(e.kind)) && !alone.includes(e.kind) && !this.uses(e).some((p) => out.has(p)));
       if (!found) return undefined;
       const row = found.kind === "chat" ? this.withDue(found) : found;
       this.begunOn.set(row.key, new Map(this.uses(row).map((p) => [p, this.store.plan(p)])));
@@ -898,6 +902,13 @@ What you write here reaches nobody: use one of the two tools.` });
   }
 
   checked(key: string, result: CheckResult): void {
+    // No fault of the work, so nothing is said to its agent. It is checked as it stands once this computer lets it be saved.
+    if (result.refused !== undefined) {
+      this.store.tx(() => {
+        if (this.store.run("update effects set state = 'pending' where key = ? and state = 'started'", key) > 0) this.store.event("check.refused", key, { why: result.refused!.slice(0, 2000) });
+      });
+      return;
+    }
     this.finish(key, (effect) => {
       const attempt = this.store.one("select a.*, t.swarm from attempts a join tasks t on t.id = a.task where a.id = ?", effect.ref)!;
       if (attempt.state !== "checking") return;
@@ -1008,6 +1019,7 @@ What you write here reaches nobody: use one of the two tools.` });
         : this.focus !== null && !inFocus(task, this.focus) ? `the focus is on ${this.focus}; it goes on when that is lifted`
         : this.crowded() ?? "ready, waiting for a free slot";
     }
+    if (this.cannotSave !== null && ["running", "checking"].includes(row.state)) return "this computer refuses to save work; it goes on by itself once that is over";
     const provider = this.store.one("select provider from attempts where id = ?", `${task}#${row.attempt}`)?.provider, back = this.limited().get(provider);
     if (row.state === "running" && back !== undefined) return `its provider's usage ran out; it goes on at ${new Date(back).toISOString()}`;
     if (row.state === "running" && this.store.plan(provider) === "") return `${provider}: ${this.resting().get(provider)}`;

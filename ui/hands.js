@@ -39,7 +39,7 @@ const LOOKS = { architect: "its design", completeness: "missing cases", ux: "how
 
 /** Why nothing new starts, or null. */
 export function held(state) {
-  if (state.crowded) return "No new work starts until this computer is less busy.";
+  if (state.crowded) return `No new work starts now: ${state.crowded}.`;
   const names = Object.keys(state.resting);
   return names.length > 0 ? `No new work starts until ${names.map((n) => (n === "claude" ? "Claude" : "Codex")).join(" and ")} has a plan with room.` : null;
 }

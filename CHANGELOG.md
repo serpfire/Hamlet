@@ -2,6 +2,23 @@
 
 Every update of Hamlet, the newest first. To get the newest, open **Update Hamlet** in [When something is wrong](docs/7-problems.md).
 
+## 0.5 · December 30, 2026
+
+**New**
+
+- Four more looks, each light and dark: Snow, Ink, Iris and Bluebird. Pick one on **Settings**, under **Theme**.
+
+**Changed**
+
+- The Graphite theme is gone, because its greys looked brown. If you use it, you get Iris dark, a dark grey with a little purple. Nothing for you to do.
+
+**Fixed**
+
+- Hamlet can save a builder's work on a computer where Git is set up to refuse `git add --all`. Before, every change failed there, and a builder could not see its own page. For a change that failed because of this, press **Try again** on its card.
+- Files with letters such as é or 日 in their names are saved correctly when a change holds very many of them.
+- When your computer refuses to save finished work, that work waits, and is no longer sent back to its builder. A card tells you what refused it, and all of it goes on by itself once that is over.
+- Hamlet tries to save a file of its own when it starts, so you hear of such a computer before an agent has worked for nothing.
+
 ## 0.4 · December 29, 2026
 
 **New**

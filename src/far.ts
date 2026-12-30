@@ -41,6 +41,8 @@ export function askOver(command: string, args: readonly string[], question: obje
     signal.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
     child.stdin.on("error", () => {});
+    // A letter of several bytes may be cut in two by a chunk's end, so the stream puts it together.
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err = (err + d).slice(-1000)));
     child.on("error", (error) => reject(new Away(error.message)));

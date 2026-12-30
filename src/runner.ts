@@ -1,4 +1,5 @@
 // The runner: carries out effects through the ports and reports back. It holds no state a restart would miss.
+import { setTimeout } from "node:timers/promises";
 import { Clock, timedBy } from "./clock.ts";
 import type { CheckResult, Engine, Ports, ReviewResult, TurnResult } from "./engine.ts";
 import type { Row } from "./store.ts";
@@ -7,7 +8,12 @@ const LAND_MS = 6 * 3_600_000;
 /** How long a step may wait for room on the machine in all, in lengths of its own time. */
 const WAITS = 4;
 const LATE = "it ran out of time";
+/** How long Hamlet waits before it does a failed step of its own once more: a lock or a network that is gone for a moment is back by then. */
+const AGAIN_MS = 20_000;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A step that this computer refuses, whatever the work holds. */
+class ByComputer extends Error {}
 
 export class Runner {
   private readonly engine: Engine;
@@ -16,6 +22,9 @@ export class Runner {
   private readonly stop = new AbortController();
   private readonly stops = new Map<string, AbortController>();
   private fault: unknown = null;
+  againMs = AGAIN_MS;
+  /** Tries whether this computer can save work now, and says what refuses it. Set by the service. */
+  trial: () => Promise<string | null> = async () => null;
 
   /** Other kinds of effect, such as the land queue's: each carries its effect out and records the result itself. */
   private readonly others: Readonly<Record<string, (effect: Row, signal: AbortSignal) => Promise<void>>>;
@@ -64,7 +73,7 @@ export class Runner {
     if (effect.kind === "check") {
       const task = this.engine.store.one("select t.id, t.checks from attempts a join tasks t on t.id = a.task where a.id = ?", effect.ref)!;
       const input = { key: effect.key, task: task.id, attempt: effect.ref, checks: JSON.parse(task.checks) };
-      const result = await this.within<CheckResult>(signal, late, () => this.ports.check(input, signal), (why) => ({ ok: false, failures: [`the checks did not finish: ${why}`] }));
+      const result = await this.within<CheckResult>(signal, late, () => this.twice(effect.key, () => this.ports.check(input, signal), signal), (why, refused) => ({ ok: false, failures: [`the checks did not finish: ${why}`], ...(refused ? { refused: why } : {}) }));
       if (!this.stop.signal.aborted) this.engine.checked(effect.key, result);
       return;
     }
@@ -81,17 +90,34 @@ export class Runner {
     if (!this.stop.signal.aborted) this.engine.turnEnded(effect.key, result);
   }
 
+  /** A step of Hamlet's own that breaks is done once more before anyone hears of it. When it breaks again, a trial save tells whose it is: what the
+      computer refuses to Hamlet's own file too is no builder's to mend, and all else may be, such as a file that nobody may read. */
+  private async twice<T>(key: string, step: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    try {
+      return await step();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.engine.store.event("step.again", key, { why: words(error).slice(0, 2000) });
+      await setTimeout(this.againMs, undefined, { signal });
+    }
+    try {
+      return await step();
+    } catch (error) {
+      throw signal.aborted || (await this.trial()) === null ? error : new ByComputer(words(error));
+    }
+  }
+
   /** A port that throws or overruns its time becomes a recorded failure, never a lost task. */
-  private async within<T>(signal: AbortSignal, why: () => string, work: () => Promise<T>, failed: (why: string) => T): Promise<T> {
+  private async within<T>(signal: AbortSignal, why: () => string, work: () => Promise<T>, failed: (why: string, refused: boolean) => T): Promise<T> {
     let onAbort = (): void => {};
     const late = new Promise<T>((resolve) => {
-      onAbort = () => resolve(failed(why()));
+      onAbort = () => resolve(failed(why(), false));
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
       return await Promise.race([work(), late]);
     } catch (error) {
-      return failed(words(error));
+      return failed(words(error), error instanceof ByComputer);
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
@@ -114,7 +140,7 @@ export class Runner {
       this.pump();
       // A provider coming back from its limit is the one thing that moves on with the clock alone.
       const back = Math.min(...this.engine.limited().values());
-      const timer = Number.isFinite(back) ? setTimeout(() => this.wakeUp(), Math.min(Math.max(back - Date.now(), 1000), 2 ** 31 - 1)) : undefined;
+      const timer = Number.isFinite(back) ? globalThis.setTimeout(() => this.wakeUp(), Math.min(Math.max(back - Date.now(), 1000), 2 ** 31 - 1)) : undefined;
       await Promise.race([new Promise<void>((resolve) => (this.waiter = resolve)), ...this.live.values()]);
       clearTimeout(timer);
     }

@@ -30,7 +30,7 @@ const STEPS = {
   stopped: { title: "Claude is stopped", say: "Start it, and it can work for you." },
   ask: { title: "Ask for a change", say: "The words are in the box. Change them if you like, then press Send.", own: "Write what you want changed, then press Send.", plan: true },
   begins: { title: "It is getting ready", say: "It reads what you asked for, and then starts." },
-  crowded: { title: "It waits for room", say: "This computer is busy. It starts by itself when there is room." },
+  crowded: { title: "It waits for room", say: "This computer is busy, or cannot save work now. It starts by itself when that is over." },
   paused: { title: "New work is paused", say: "Start it again on Settings, and this goes on.", to: "#settings", press: "Open Settings" },
   held: { title: "This is paused", say: "Press Resume there, and it goes on.", press: "Open it" },
   limit: { title: "Claude has to wait", say: "" },
