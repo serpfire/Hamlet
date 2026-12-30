@@ -62,3 +62,30 @@ test("a session says which model ran, what it used afresh, and whether the plan 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("that a session says it is still there does not keep it open once it has answered", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-"));
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "result", is_error: false, result: "done", num_turns: 1 }));\nsetInterval(() => console.log(JSON.stringify({ type: "keep_alive" })), 100);\n`);
+  chmodSync(join(dir, "claude"), 0o755);
+  try {
+    const worker = claudeWorker({ env: () => ({ PATH: `${dir}:${process.env.PATH}` }), lingerMs: 300, toolsUrl: () => "http://127.0.0.1:1" }), began = Date.now();
+    const reply = await worker.run({ attempt: "s/a#1", about: "a", mode: "build", cwd: dir, prompt: "go", session: null, save: () => {}, onEvent: () => {}, onLimit: () => {} } as unknown as WorkerCall, AbortSignal.timeout(8_000));
+    assert.deepEqual([reply.ok, reply.text, Date.now() - began < 6_000], [true, "done", true]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a builder that is at work again after its first answer may think for long, and its new words count", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-")), says = (m: object, ms: number): string => `setTimeout(() => console.log(${JSON.stringify(JSON.stringify(m))}), ${ms});`;
+  const tasks = (t: object[]): object => ({ type: "system", subtype: "background_tasks_changed", tasks: t }), result = (text: string): object => ({ type: "result", is_error: false, result: text, num_turns: 1 });
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}\n${[tasks([{ task_id: "b1" }]), result("waiting"), tasks([]), { type: "system", subtype: "init", session_id: "x" }, { type: "assistant", message: { content: [{ type: "text", text: "I look" }] } }, { type: "user", message: { content: [] } }].map((m, i) => says(m, i * 20 + (i > 3 ? 700 : 0))).join("\n")}\n${says(result("fixed"), 1800)}\n`);
+  chmodSync(join(dir, "claude"), 0o755);
+  try {
+    const worker = claudeWorker({ env: () => ({ PATH: `${dir}:${process.env.PATH}` }), lingerMs: 300, toolsUrl: () => "http://127.0.0.1:1" });
+    const reply = await worker.run({ attempt: "s/a#1", about: "a", mode: "build", cwd: dir, prompt: "go", session: null, save: () => {}, onEvent: () => {}, onLimit: () => {} } as unknown as WorkerCall, AbortSignal.timeout(8_000));
+    assert.deepEqual([reply.ok, reply.text], [true, "fixed"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

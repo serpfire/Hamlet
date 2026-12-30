@@ -27,8 +27,8 @@ test("an agent is told its file without the note, and an edit or an addition cou
 });
 
 test("a mark with nothing to say takes its line with it", (t) => {
-  const { own, project } = rig(t), values = { focus: "F", how_to_search: "S", allowed_checks: "C", one_line_summary: "- O", written_by_hamlet: "", asked_of_this_one: "" };
-  assert.match(instructions("reviewer", project, values, "", own), /\n- O\n- A second copy[^\n]*\n- Descriptions/);
+  const { own, project } = rig(t), values = { focus: "F", code_rules: "- R", how_to_search: "S", allowed_checks: "C", one_line_summary: "- O", what_people_would_see: "", written_by_hamlet: "", asked_of_this_one: "" };
+  assert.match(instructions("reviewer", project, values, "", own), /\n- O\n- Work that breaks[^\n]*\n- R\n- Descriptions/);
 });
 
 test("a file that broke after the start is said once each time, and the text from before is used until it is mended", (t) => {

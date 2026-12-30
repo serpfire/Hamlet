@@ -1,7 +1,7 @@
 // The land queue: a state machine saved at every move. One bad change is taken out and sent back; the rest carry on.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { said, type Flag } from "./asks.ts";
+import { inCore, said, type Flag } from "./asks.ts";
 import { Blame, isTest, meant, namedIn, recorder, type Rider, type Tests, type Verdict } from "./blame.ts";
 import { NoVerdict, tail, type Checked, type Checks } from "./checks.ts";
 import { inFocus, Refused, type Attention, type Engine } from "./engine.ts";
@@ -82,17 +82,17 @@ export class Queue {
 
   // ---- What joins, and what goes next. Always inside a transaction. ----
 
-  /** What a finished change does that is the owner's and that nobody has settled for this very change: the owner on its card, in words or by
-      saying beforehand that it may land whole (see takeCommit), or the orchestrator with a second reader (see rulings.ts). It is
-      asked of the change itself each time, so nothing done to its place in line can lose the answer. A change that was never read
-      for what it does, or a project with no way to, is held for each guarded path. */
+  /** What a finished change does that is the owner's and that nobody has settled for this very change: the owner on its card, in words
+     or by saying beforehand that it may land whole (see takeCommit), or the orchestrator with a second reader (see
+     rulings.ts). It is asked of the change itself each time, so nothing done to its place in line can lose the answer. A
+     change that was never read for what it does, or a project with no way to, is held for each guarded path. */
   flags(task: string): Flag[] {
-    const commit = this.store.one("select sha, paths, asks, print from commits where task = ?", task), car = this.store.one("select approved, sha from cars where task = ?", task);
+    const commit = this.store.one("select sha, paths, asks, print, core from commits where task = ?", task), car = this.store.one("select approved, sha from cars where task = ?", task);
     if (commit === undefined || (car?.approved && car.sha === commit.sha) || this.store.setting(`said.${task}`) === commit.sha) return [];
     const { paths } = this.engine.rules.oneWay;
     const all: Flag[] = commit.asks === null ? list(commit.paths).filter((f) => paths.some((p) => pathsOverlap(f, p))).map((path) => ({ part: "guarded", path, why: "it is a file you asked to approve changes to", clear: false })) : JSON.parse(commit.asks);
-    const settled = this.store.all("select part, path from yeses where task = ? and print = ?", task, commit.print ?? commit.sha);
-    return all.filter((f) => !settled.some((s) => s.part === f.part && s.path === f.path));
+    const print = commit.print ?? commit.sha, settled = this.store.all("select part, path, print from yeses where task = ? and (print = ? or core = ?)", task, print, commit.core);
+    return all.filter((f) => !settled.some((s) => s.part === f.part && s.path === f.path && (s.print === print || inCore(f))));
   }
 
   needsOwner(task: string): boolean {
@@ -101,8 +101,8 @@ export class Queue {
 
   /** Keeps who settled what a change does, for exactly this change. Call inside a transaction. */
   settleFlags(task: string, by: string, words: string): void {
-    const print = this.store.one("select coalesce(print, sha) print from commits where task = ?", task)!.print;
-    this.flags(task).forEach((f) => this.store.run("insert or replace into yeses (task, part, path, print, by, words, at) values (?, ?, ?, ?, ?, ?, ?)", task, f.part, f.path, print, by, words, this.store.now()));
+    const { print, core } = this.store.one("select coalesce(print, sha) print, core from commits where task = ?", task)!;
+    this.flags(task).forEach((f) => this.store.run("insert or replace into yeses (task, part, path, print, by, words, at, core) values (?, ?, ?, ?, ?, ?, ?, ?)", task, f.part, f.path, print, by, words, this.store.now(), core));
   }
 
   /** Called when a change is held for what it does. Set by the service, which has the orchestrator settle it or put it to the owner. */
@@ -126,6 +126,8 @@ export class Queue {
       on conflict do update set small = excluded.small, sha = excluded.sha, state = excluded.state, note = excluded.note, batch = null, approved = 0`,
       task, commit.sha, oneWay ? "held" : "queued", oneWay ? said(this.flags(task)) : "", commit.small);
     this.store.event("car.joined", task, { sha: commit.sha, held: oneWay });
+    // Kept, since nobody is asked: a yes to an earlier version lets this one go, and all that differs is in test files.
+    if (!oneWay && this.store.one("select 1 from yeses y where task = ?1 and core = ?2 and print != ?3 and not exists (select 1 from yeses e where e.task = ?1 and e.print = ?3)", task, commit.core, commit.print ?? commit.sha)) this.store.event("yes.kept", task, { sha: commit.sha });
     if (oneWay) this.onHeld(task);
     this.next();
   }
@@ -1039,31 +1041,32 @@ export class Queue {
 
   /** Sends a finished change back to its agent, with the owner's or the orchestrator's words. One that is being tested with others leaves
    *  them at once. With `ride`, for a remark that is no reason to stop it, and from the push of its batch on, it stays, and its agent
-   *  gets the words once the batch is over. Says which it was. */
-  sendBack(task: string, words: string, ride = false): string {
+   *  gets the words once the batch is over. They are kept as those of `by`, and what stands in for no words is the harness's. Says which it was. */
+  sendBack(task: string, words: string, ride = false, by = "harness"): string {
     let said = "It is back with its agent";
+    const from = words.trim() === "" ? "harness" : by;
     this.tool("send-back", task, () => {
       const car = this.needCar(task, ["queued", "held", "batched", "ejected", "removed", "landed", "reverted"]);
       this.needWork(task);
       // Work that was over begins anew with this, so it waits like all new work. What is on its way to being live goes on.
       if (OVER.includes(car.state) && workPaused(this.store)) {
         said = "The owner paused all new work, so its agent gets these words once that is lifted";
-        return this.engine.keepFor(task, words || car.note || "It was sent back to be looked at again");
+        return this.engine.keepFor(task, words || car.note || "It was sent back to be looked at again", from);
       }
-      if (car.state !== "batched") return this.reopen(task, words || car.note);
+      if (car.state !== "batched") return this.reopen(task, words || car.note, from);
       if (words.trim() === "") throw new Refused([`${task} is being tested with others to go live. Say what to change, and its agent starts on it`]);
       if (ride || !this.tested(task)) {
         said = "It still rides in its batch, and its agent gets these words once that is over";
-        return this.engine.keepFor(task, words);
+        return this.engine.keepFor(task, words, from);
       }
       this.leave(task);
       said = "It is out of its batch and back with its agent, and the others are tested again without it";
-      this.reopen(task, words);
+      this.reopen(task, words, from);
     });
     return said;
   }
 
-  private reopen(task: string, words: string): void {
+  private reopen(task: string, words: string, from = "harness"): void {
     const kept = this.store.setting(`nothing.${task}`), had = kept === null ? null : (JSON.parse(kept) as Nothing);
     this.store.set(`nothing.${task}`, null);
     if (had !== null && had.sha !== null) this.store.run("insert or ignore into commits (task, base, sha, paths) values (?, '', ?, ?)", task, had.sha, had.paths);
@@ -1073,7 +1076,7 @@ export class Queue {
     this.store.run("update commits set base = '' where task = ?", task);
     this.store.run("update cars set state = 'ejected', ejects = 0, batch = null where task = ?", task);
     atFault(this.store, task, null, words || "it was sent back to be changed");
-    this.engine.sendBack(task, words);
+    this.engine.sendBack(task, words, null, from);
   }
 
   /** Gives agents the words that were kept while their change was in a batch, once it is live or back in line. */

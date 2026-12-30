@@ -1,5 +1,6 @@
 // Keeps the owner in the loop while work runs. The words are made from the harness's own records, so an update costs no tokens and
 // says nothing that did not happen. One is posted when something changed, and one now and then while a long stretch goes on.
+import { ON_YES } from "./powers.ts";
 import { type Engine, shortened } from "./engine.ts";
 import type { Need } from "./needs.ts";
 import type { Queue } from "./queue.ts";
@@ -23,6 +24,7 @@ const minutes = (ms: number): string => (ms < 90_000 ? "1 min" : ms < 90 * 60_00
 /** What each tool is to the owner. One that is not here is told by its own name. */
 const DID: Readonly<Record<string, string>> = {
   Bash: "Looked through the code", Read: "Read a file", Grep: "Searched the code", Glob: "Searched the code",
+  ctx_execute: "Looked through the code", ctx_batch_execute: "Looked through the code", ctx_execute_file: "Read a file", ctx_search: "Searched what it had read", ctx_index: "Kept something to search in", ctx_fetch_and_index: "Read a web page", WebSearch: "Searched the web", WebFetch: "Read a web page",
   explain: "Read how something was built", evidence: "Read a task's evidence", status: "Checked where the work is", attention: "Checked what needs you", whats_stuck: "Checked what is stuck", minor_findings: "Read what was left unmended", withdraw_question: "Took back a question", grant_edit: "Allowed one edit to a protected file", choose_model: "Chose a model", task_usage: "Checked what tasks use", release_on_card: "Checked an answer of yours against a change", undo_live: "Took a live change out", live_errors: "Read the live app's errors", next_part: "Read on", pause_queue: "Paused landing", resume_queue: "Resumed landing", resume_if_passing: "Resumed landing", requeue_change: "Put a change back in line", remove_change: "Took a change out of the line", recall: "Looked in its memory", remember: "Kept something in its memory",
   create_swarm: "Started a swarm", quick_change: "Started a quick change", add_tasks: "Added tasks", edit_task: "Changed a task", message_task: "Wrote to an agent", retry_task: "Tried a task again", wake_me: "Set itself a time to look again", suggest_improvement: "Noted an improvement", run_test: "Started a test",
 };
@@ -44,7 +46,7 @@ export function answering(store: Store): Answering | null {
     if (e.type === "worker.said") all.push({ seq: e.seq, words: shortened(text.split("\n")[0].replace(/[*`#]/g, "").trim(), 110), tools: [] });
     else if (!text.startsWith("mcp__harness__react")) {
       if (all.length === 0) all.push({ seq: e.seq, words: "Reading your message and the code", tools: [] });
-      const tool = text.split(" ")[0].replace(/^mcp__harness__/, "");
+      const tool = text.split(" ")[0].replace(/^mcp__(?:harness|context-mode(?:-web)?)__/, "");
       all.at(-1)!.tools.push(DID[tool] ?? tool.replaceAll("_", " "));
     }
   }
@@ -105,7 +107,9 @@ export function update(engine: Engine, queue: Queue, needs: readonly Need[], see
     row("bad", "Failed", of("task.failed").map(task)),
     row("bad", "Sent back", of("car.ejected").map(task)),
     // What the orchestrator did on a power of its own is told at once, each use of it, and with why.
-    row("now", "Did by itself", events.filter((e) => e.type === "power.used").map((e) => ({ title: shortened(JSON.parse(e.data).words, 240), task: e.ref })), Infinity),
+    row("now", "Did by itself", events.filter((e) => e.type === "power.used" && !ON_YES.includes(JSON.parse(e.data).power)).map((e) => ({ title: shortened(JSON.parse(e.data).words, 240), task: e.ref })), Infinity),
+    // One that was run on the owner's yes is none of its own. How it ends is told by the orchestrator.
+    row("now", "On your yes", events.filter((e) => e.type === "power.used" && ON_YES.includes(JSON.parse(e.data).power)).map((e) => ({ title: shortened(JSON.parse(e.data).words, 240) })), Infinity),
     row("good", "Finished", of("swarm.done").map(goal)),
     row("good", "Live", live.map(task)),
     row("good", "Landed", landed.map(task)),

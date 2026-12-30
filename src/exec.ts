@@ -1,6 +1,6 @@
 // Runs one program with an argument list, never through a shell.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fence, LINUX_SECRETS, moved, windowsDrives } from "./linux.ts";
@@ -21,7 +21,27 @@ export function scratchFolder(): string {
 }
 export function scratch(): Readonly<{ path: string; drop: () => void }> {
   const path = mkdtempSync(join(scratchFolder(), "r-"));
-  return { path, drop: () => rmSync(path, { recursive: true, force: true, maxRetries: 3 }) };
+  return { path, drop: () => clear(path) };
+}
+
+/** Takes a run's folder away, also when a command left a folder in it that may not be written. It never throws: it runs as a run ends, where
+    that would end this whole service. */
+export function clear(path: string): void {
+  const remove = (): void => rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  const open = (dir: string): void => {
+    if (!lstatSync(dir).isDirectory()) return;
+    chmodSync(dir, 0o700);
+    readdirSync(dir).forEach((name) => open(join(dir, name)));
+  };
+  try {
+    remove();
+  } catch {
+    try {
+      open(path), remove();
+    } catch (error) {
+      console.error("a temp folder could not be cleared:", error);
+    }
+  }
 }
 
 /** `out` is the end of everything it printed. `stdout` is the end of its answer alone. */

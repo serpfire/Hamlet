@@ -14,7 +14,7 @@ const claude = (mode: WorkerCall["mode"], sites?: string[]) => {
   return { tools: args[args.indexOf("--tools") + 1], ...JSON.parse(args[args.indexOf("--settings") + 1]) };
 };
 
-test("a builder may read the listed sites and no others; the orchestrator may read their pages, and a reviewer has no internet", () => {
+test("a builder may read the listed sites and no others; without context-mode the orchestrator may read their pages, and a reviewer has no internet", () => {
   const build = claude("build", ["nodejs.org"]);
   assert.deepEqual([build.sandbox.network, build.tools.includes("WebFetch"), build.permissions.allow.at(-1)], [{ allowedDomains: ["nodejs.org"] }, true, "WebFetch(domain:nodejs.org)"]);
   for (const other of [claude("build"), claude("review", ["nodejs.org"])]) assert.deepEqual([other.sandbox.network, /WebFetch/.test(JSON.stringify(other))], [undefined, false]);

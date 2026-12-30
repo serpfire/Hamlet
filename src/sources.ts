@@ -7,6 +7,7 @@ import { Refused } from "./engine.ts";
 import { cleanEnv, run } from "./exec.ts";
 import { issues } from "./issues.ts";
 import { oddSource, type TaskPlan } from "./plan.ts";
+import { looseEnds, type LooseEnd } from "./loose-ends.ts";
 import { focusFirst, keyOf, NOTHING, placed, ranked, rejoined, type Area, type Inside, type Order, type Piece } from "./order.ts";
 import type { Project } from "./project.ts";
 import type { Queue } from "./queue.ts";
@@ -14,6 +15,7 @@ import type { Repo } from "./repo.ts";
 import { bringing, landedCommits, link, standing, unknown, type Explain, type Standing } from "./pulls.ts";
 import { snippet, type Hit } from "./search.ts";
 import type { Row, Store } from "./store.ts";
+import { PRESSED } from "./who.ts";
 
 export type Item = Readonly<{ id: string; title: string; body: string; note: string; url: string | null; more?: Readonly<Record<string, unknown>> }>;
 /** What the Work page shows of a source: some of its items, how many there are, and what about them could not be read. */
@@ -23,6 +25,10 @@ export type Settled = Readonly<{ number: string; ok: boolean; said: string }>;
 export type NewItem = Readonly<{ kind: string; title: string; body: string; label: string }>;
 export type Finished = Readonly<{ id: string; title: string; at: number }>;
 export type News = "started" | "landed";
+/** How an item leaves the work without being done (shelf.ts). */
+export type Shelving = "close" | "park" | "later";
+/** An item with what decides whether it may leave the work. */
+export type Whole = Readonly<{ id: string; title: string; status: string; text: string; openParts: readonly Readonly<{ id: string; status: string }>[] }>;
 export interface Source {
   readonly name: string;
   /** How one of its items looks when someone writes it, as a pattern. What it matches is what `get` takes. */
@@ -33,7 +39,10 @@ export interface Source {
   page?(): Promise<Page>;
   get(id: string): Promise<Item>;
   /** All an item says, for whoever briefs an agent on it: its words, who has it, what it waits on and its comments. */
-  read?(id: string): Promise<object>;
+  read?(id: string): Promise<Whole & object>;
+  /** Takes an item out of the work, with a note that says why, and brings it back. Neither deletes anything. */
+  shelve?(id: string, how: Shelving, note: string, until?: string): Promise<void>;
+  unshelve?(id: string, how: Shelving, note: string): Promise<void>;
   /** Every open item with the links it has, for a source that knows what waits on what. */
   pieces?(climb?: boolean): Promise<Piece[]>;
   /** These items and all that is inside them, near or far, open or closed. */
@@ -157,6 +166,15 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       const id = (await exec("br", ["create", `--title=${title}`, "-t", kind, `--description=${body}`, `--labels=${label}`, "--status=in_progress", "--assignee=harness", "--actor=harness", "--silent"], cwd)).trim().split("\n").at(-1) ?? "";
       if (!/^bd-[a-z0-9.]+$/.test(id)) throw new Error(`br did not say which bead it made: ${id.slice(0, 200)}`);
       return id;
+    },
+    // Closed even while it waits on another. Its reason never begins as that of work that went live does (finished).
+    shelve: async (id, how, note, until) => {
+      await exec("br", ["comments", "add", id, note], cwd);
+      await exec("br", how === "close" ? ["close", id, "--reason", note, "--actor", "harness", "--force"] : ["defer", id, ...(until ? ["--until", until] : []), "--actor", "harness"], cwd);
+    },
+    unshelve: async (id, how, note) => {
+      await exec("br", [how === "close" ? "reopen" : "undefer", id, "--actor", "harness"], cwd);
+      await exec("br", ["comments", "add", id, note], cwd);
     },
     tell: async (id, news, words, builtOn = []) => {
       if (news === "started") {
@@ -314,11 +332,19 @@ export class Sources {
     return { ...order, next };
   }
 
+  /** What was begun here and not brought to its end (loose-ends.ts). */
+  async looseEnds(): Promise<LooseEnd[]> {
+    const source = this.graph();
+    return looseEnds(this.store, source.name, await this.pieces(source), this.areas());
+  }
+
   /** Adds work that began here to the tracker, and gives what its last task's source is to be. */
   async file(kind: string, title: string, body: string, owner: string): Promise<string> {
     const { track } = this.project;
     if (!track) throw new Refused(["this project does not track its work anywhere"]);
     if (!Object.hasOwn(track.owners, owner)) throw new Refused([`owner is one of: ${Object.keys(track.owners).join(", ")}`]);
+    // The tracker looks the files a brief names up in main, in a checkout that is brought up to date with Hamlet's own copy.
+    if (this.project.follow.length > 0) await this.repo.fetchMain().catch((error: Error) => console.error("main was not fetched before the tracker's check:", error.message));
     try {
       return `${track.source}:${await this.source(track.source).file!({ kind, title, body, label: track.owners[owner] })}`;
     } catch (error) {
@@ -443,10 +469,31 @@ export class Sources {
     return { ...item, files: patch ? this.repo.files(patch) : null };
   }
 
-  /** The tracker's items in full, a few at a time, so that what they say fits in one answer. */
-  async read(ids: readonly string[]): Promise<object[]> {
+  private tracker(): Source {
     const source = [...this.all.values()].find((s) => s.read);
     if (!source) throw new Refused(["this project has no tracker"]);
+    return source;
+  }
+
+  /** The one that can take an item out of the work, when there is one. */
+  private get shelver(): Source | undefined {
+    return [...this.all.values()].find((s) => s.shelve);
+  }
+
+  /** Whether the tracker can take an item out of the work. */
+  get shelves(): boolean {
+    return this.shelver !== undefined;
+  }
+
+  /** One item, for shelf.ts, and what takes it out of the work and brings it back. */
+  whole = async (id: string): Promise<Whole> => (await this.read([id], this.shelver ?? this.tracker()))[0];
+  /** All that is inside such an item, near or far, open or closed, without the item itself. */
+  within = async (id: string): Promise<Part[]> => (await this.shelver!.inside!([id])).filter((p) => p.id !== id);
+  shelve = (id: string, how: Shelving, note: string, until?: string): Promise<void> => this.shelver!.shelve!(id, how, note, until);
+  unshelve = (id: string, how: Shelving, note: string): Promise<void> => this.shelver!.unshelve!(id, how, note);
+
+  /** The tracker's items in full, a few at a time, so that what they say fits in one answer. */
+  async read(ids: readonly string[], source = this.tracker()): Promise<Whole[]> {
     const asked = ids.map((id) => id.replace(new RegExp(`^${source.name}:`), "")), odd = asked.filter((id) => !new RegExp(`^(?:${source.mark})$`).test(id));
     if (odd.length > 0) throw new Refused(odd.map((id) => `${id.slice(0, 80)} is not one of its items`));
     if (asked.length === 0 || asked.length > 8) throw new Refused(["ask for 1 to 8 items at a time"]);
@@ -474,7 +521,7 @@ export class Sources {
   /** The words that ask the orchestrator to plan these items as one swarm, with each task tied to where it came from. */
   async ask(name: string, ids: readonly string[]): Promise<string> {
     const items = await Promise.all(ids.map((id) => this.source(name).get(id)));
-    return `Build these as one swarm. Set each task's source to the item it finishes, such as ${name}:${items[0].id}. When an item needs several tasks, set it on the last one only, since that one closes it.\n\n${items.map((i) => `## ${name}:${i.id} ${i.title}\n\n${i.body}`).join("\n\n")}`;
+    return `${PRESSED}Set each task's source to the item it finishes, such as ${name}:${items[0].id}. When an item needs several tasks, set it on the last one only, since that one closes it.\n\n${items.map((i) => `## ${name}:${i.id} ${i.title}\n\n${i.body}`).join("\n\n")}`;
   }
 
   /** Takes a pull request into the queue: its change is tested, reviewed and landed like any other, and fixed by an agent when it has to be. */

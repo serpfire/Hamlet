@@ -114,7 +114,14 @@ main { display: grid; gap: 36px; max-width: 1800px; margin: auto; padding: 28px 
 .well .shipped a:not(.mute a) { color: var(--ink); }
 .columns { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--columns); grid-template-rows: minmax(0, 1fr); column-gap: 1px; }
 .column { position: relative; display: flex; min-height: 0; }
-.well { flex: 1; display: grid; gap: 40px; align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: 22px clamp(16px, 1.6vw, 32px) 32px; container-type: inline-size; }
+.well { flex: 1; display: grid; gap: 40px; align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: 22px clamp(16px, 1.6vw, 32px) 32px; container-type: inline-size; overflow-wrap: anywhere; }
+/* A column scrolls down and never sideways: what is too wide for it breaks or wraps, and nothing is cut off. Code draws its
+   last few pixels past its line, so the chat keeps that much room beside it. */
+.well .chips { flex-wrap: wrap; }
+.well :is(.log, .scroll) { margin-inline: -8px; padding-inline: 8px; }
+/* In a table only code, links and very long words may break. */
+.well .rich .numbers :is(th, td) { min-width: 0; }
+.well .rich .numbers :is(code, a, .lengthy) { white-space: normal; overflow-wrap: anywhere; }
 .well.chat { display: flex; flex-direction: column; gap: 0; overflow: hidden; padding-block: 0; background: var(--chat); }
 .handle { position: absolute; z-index: 3; inset: 0 -8px 0 auto; width: 16px; cursor: col-resize; touch-action: none; }
 .handle::before { content: ""; position: absolute; inset: 0 7px; background: var(--rule); }
@@ -146,6 +153,14 @@ section { display: grid; gap: 18px; align-content: start; }
 .card > .composer > textarea { min-height: 64px; }
 .choices button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card.need h2 { font-size: 21px; line-height: 1.4; color: var(--bright); }
+.card.news { border-color: var(--accent); }
+.card.news.ask { border-color: var(--warn); }
+.card.news h2 { font-size: 21px; line-height: 1.4; color: var(--bright); }
+.card.news h3 { font-size: 17px; line-height: 1.4; color: var(--bright); }
+.card.news > .first { display: grid; gap: 6px; padding: 14px 16px; border-inline-start: 4px solid var(--warn); border-radius: 10px; background: var(--raise); }
+.card.news > ol { display: grid; gap: 14px; padding-inline-start: 1.4em; list-style: decimal; }
+.card.news > ol > li > * + * { margin-top: 10px; }
+.card.news .command { background: var(--deep); font-size: 16px; }
 .choices { display: grid; gap: 14px; }
 .choices > li { display: grid; gap: 6px; justify-items: start; }
 .choices button { text-align: start; }
@@ -414,6 +429,41 @@ ul.chat { display: grid; gap: 28px; }
   .rows > div { row-gap: 2px; }
   .rows dd { padding-left: 27px; }
 }
+/* The same in a narrow column, and there a table has no room for its columns: each row is a list of its cells, by name. */
+@container (max-width: 460px) {
+  .rows { grid-template-columns: minmax(0, 1fr); }
+  .rows > div { row-gap: 2px; }
+  .rows dd { padding-left: 27px; }
+}
+@container (max-width: 340px) {
+  .numbers.few, .numbers.few :is(tbody, tr, td) { display: block; }
+  .numbers.few thead { display: none; }
+  .numbers.few tr { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .well .rich .numbers.few td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .numbers.few td[data-label]::before { content: attr(data-label) ": "; color: var(--mute); }
+}
+@container (max-width: 480px) {
+  .numbers.some, .numbers.some :is(tbody, tr, td) { display: block; }
+  .numbers.some thead { display: none; }
+  .numbers.some tr { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .well .rich .numbers.some td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .numbers.some td[data-label]::before { content: attr(data-label) ": "; color: var(--mute); }
+}
+@container (max-width: 760px) {
+  .numbers.many, .numbers.many :is(tbody, tr, td) { display: block; }
+  .numbers.many thead { display: none; }
+  .numbers.many tr { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .well .rich .numbers.many td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .numbers.many td[data-label]::before { content: attr(data-label) ": "; color: var(--mute); }
+}
+/* Ten columns or more fit in no column of this screen. */
+@container (min-width: 0) {
+  .numbers.most, .numbers.most :is(tbody, tr, td) { display: block; }
+  .numbers.most thead { display: none; }
+  .numbers.most tr { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .well .rich .numbers.most td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .numbers.most td[data-label]::before { content: attr(data-label) ": "; color: var(--mute); }
+}
 @media (max-width: 900px) {
   .two { grid-template-columns: minmax(0, 1fr); }
   .diff .num { width: 40px; }
@@ -429,6 +479,14 @@ ul.chat { display: grid; gap: 28px; }
   .top > .mute, .search kbd { display: none; }
   .search { min-width: 0; }
   nav a { padding: 0 clamp(6px, calc(6px + (100vw - 1100px) * 0.04), 12px); }
+}
+/* With the Guide page there is one more, so there it gives way sooner. */
+@media (min-width: 1100px) and (max-width: 1559.9px) {
+  .guided .top { gap: 4px clamp(6px, calc(6px + (100vw - 1100px) * 0.05), 14px); }
+  .guided .top > .mute, .guided .search kbd { display: none; }
+  .guided .search { min-width: 0; }
+  .guided .top nav { gap: clamp(0px, calc((100vw - 1100px) * 0.02), 2px); }
+  .guided .top nav a { padding: 0 clamp(3px, calc(3px + (100vw - 1100px) * 0.027), 12px); }
 }
 /* What is wrong with the connection is a long line, so it goes under the row instead of taking the screens' place. */
 .top { flex-wrap: wrap; }
@@ -674,6 +732,21 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .items strong { color: var(--bright); font-weight: 650; }
 .items a:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 .items .mute { display: block; }
+.items > .idea { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 6px 16px; }
+.idea > .num { align-self: start; }
+.progress .fold > summary { min-height: 56px; font: 650 20px/1.4 var(--head); }
+.progress .fold > summary .mute, .progress h2 .mute { display: inline; margin-inline-start: 10px; font-weight: 500; }
+.progress .fold > p { padding: 6px 0 12px; } .progress .fold a { text-decoration: none; }
+.progress > .improvements { gap: 0; }
+.improvements > .head { margin-bottom: 12px; } .improvements > .off { padding-bottom: 12px; } .improvements > .head > input { flex: 0 1 320px; }
+.improvements > .fold { border-top: 1px solid var(--rule); } .improvements > .fold:last-child { border-bottom: 1px solid var(--rule); }
+.improvements .items { padding-inline-start: 26px; } .improvements .items > li:last-child { border-bottom: 0; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.num { color: var(--mute); font-variant-numeric: tabular-nums; font-weight: 600; }
+.items a > .num { margin-inline-end: 12px; }
+.progress .mute.building, .progress .mute.handed { color: var(--accent); }
+.progress .mute:is(.ready, .asks) { color: var(--warn); }
+.progress .mute.stopped { color: var(--bad); }
 .items .system { grid-template-columns: 220px minmax(0, 1fr) 130px 150px; }
 .moved b { font: 600 22px/1.2 var(--head); color: var(--mute); }
 .moved b.now { color: var(--bright); }
@@ -738,6 +811,9 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
   .system .verdict { grid-area: 1 / 2; }
   .items > li:has(> .row, > button) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .items > li > button { justify-self: start; }
+  .items > .idea:has(> .row) { grid-template-columns: 50px minmax(0, 1fr); gap: 12px 10px; }
+  .idea > .row { grid-column: 2; }
+  .improvements .items { padding-inline-start: 0; } .improvements > .head > input { flex-basis: 100%; }
   .trouble { padding: 22px 20px; }
   .effect { align-items: start; gap: 20px; }
   .effect > div { flex: 1; }
@@ -816,6 +892,58 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .setting label { font-weight: 650; }
 .setting > .chips button { min-width: 56px; min-height: 44px; font-size: 17px; }
 .setting > select { width: auto; min-width: 140px; min-height: 44px; }
+
+/* The audit on top of Numbers. */
+.audit { display: grid; gap: 32px; }
+.audit > div { display: grid; gap: 10px; }
+.audit .most { font-size: 26px; max-width: 60ch; text-wrap: balance; }
+.audit .mute, .audit .means dd { max-width: 90ch; }
+.audit .four { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 24px 36px; }
+.audit .four dt { font-weight: 650; color: var(--mute); }
+.audit .four .big.none { color: var(--mute); }
+.audit .keys { display: flex; gap: 20px; }
+.audit .keys i { display: inline-block; width: 14px; height: 14px; margin-inline-end: 8px; border-radius: 4px; vertical-align: -1px; }
+.audit i.work { background: var(--accent); }
+.audit i.wait { background: var(--line); }
+.audit .time { display: grid; gap: 14px; }
+.audit .time > li { display: grid; grid-template-columns: 230px 60px minmax(0, 1fr) 290px; align-items: center; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.audit .bar { display: flex; overflow: visible; background: none; border-radius: 0; gap: 2px; height: 16px; }
+.audit .bar i { min-width: 2px; }
+.audit .bar i:last-child { border-radius: 0 4px 4px 0; }
+.audit .first { display: grid; gap: 24px; counter-reset: first; }
+.audit .first > li { position: relative; padding-inline-start: 40px; counter-increment: first; }
+.audit .first > li::before { content: counter(first); position: absolute; inset-inline-start: 0; font: 700 26px/1.2 var(--head); color: var(--mute); }
+.audit .proof { display: grid; gap: 10px; padding-block: 6px; }
+.audit .proof > li { display: flex; flex-wrap: wrap; gap: 2px 14px; overflow-wrap: anywhere; }
+.audit .means { display: grid; gap: 24px; padding-top: 8px; }
+.audit .means dt { font-weight: 650; color: var(--bright); }
+.audit .means dd + dt { margin-top: 14px; }
+@media (max-width: 900px) {
+  .audit .time > li { grid-template-columns: minmax(0, 1fr) auto; }
+  .audit .time > li > :is(.bar, .mute) { grid-column: 1 / -1; }
+  .audit .most { font-size: 22px; }
+}
+/* The question at the end of a folded answer. Unfolded, it stands in its own place. */
+.chat details.rest[open] + .asks { display: none; }
 .themes { display: flex; flex-wrap: wrap; gap: 10px; }
 /* An edge of its own, so that the ring of the keyboard still shows around it. */
 .themes button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* The walkthrough above the chat's box, and the Guide page. */
+.walk { display: grid; gap: 8px; width: 100%; max-width: 940px; margin: 12px auto 0; padding: 20px; border-radius: 14px; background: var(--raise); }
+.walk h2 { font-size: 21px; color: var(--bright); }
+.walk .mute, .walk .skip { font-size: 16px; }
+.walk .row { gap: 10px 16px; margin-top: 6px; }
+.walk .skip, .walk .skip:hover { margin-inline-start: auto; color: var(--ink); text-decoration: none; }
+.walk .button:not(.main), .walk .row > button:not(.main, .link) { background: var(--panel); }
+.walk [role="status"] { display: grid; gap: 8px; }
+.walk .code { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-radius: 10px; background: var(--deep); }
+.guide { display: grid; gap: 48px; width: 100%; max-width: 1000px; margin-inline: auto; padding-block: 12px 40px; }
+.guide .first { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 22px 26px; }
+.guide .jobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 48px 72px; }
+.guide .jobs ul { display: grid; gap: 14px; margin-top: 16px; }
+.guide .jobs li { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.guide .jobs :is(a, button.link) { color: var(--ink); font-weight: inherit; text-decoration: underline color-mix(in srgb, currentColor 30%, transparent) 1px; }
+.guide .jobs :is(a, button.link):hover { text-decoration-color: currentColor; }
+.guide header .spends { margin-inline-end: 6px; }
+.spends { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 99px; background: var(--mute); }

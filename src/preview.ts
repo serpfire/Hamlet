@@ -10,6 +10,7 @@ import { DRAW_POLICY, drawFile } from "./draw.ts";
 import { Refused, type Engine } from "./engine.ts";
 import type { Files } from "./files.ts";
 import type { Drawn, Front, Looks, Seen } from "./look.ts";
+import { ON_SCREEN } from "./owners-words.ts";
 import { answered, leaves, show, tourOf } from "./tour.ts";
 
 const LAYER = ["comments.js", "copy.js", "loading.js", "place.js", "spot.js", "tour.js"], UI = join(import.meta.dirname, "..", "ui");
@@ -46,7 +47,8 @@ function drewProblems(d: any): string[] {
   return [...(typeof d?.path === "string" && d.path.length <= 500 ? [] : ["path is missing or too long"]), ...(d?.ms === null || Number.isFinite(d?.ms) ? [] : ["ms is not a number"]), ...(Number.isFinite(d?.files) ? [] : ["files is not a number"]), ...texts("errors", 5, 300), ...texts("blocked", 10, 120)];
 }
 
-export type Comment = Readonly<{ path: string; selector: string; words: string; width: number; height: number; x: number; y: number; w: number; h: number; text: string }>;
+/** `ownersOwn` is what the owner wrote of it, where `text` says more than that, and `asked` the question it answers. Both are set here and never by the page. */
+export type Comment = Readonly<{ path: string; selector: string; words: string; width: number; height: number; x: number; y: number; w: number; h: number; text: string; ownersOwn?: string; asked?: string }>;
 /** A drawing made on the page: the comment it carries, and the words and spots in it. */
 type Drawing = Comment & Readonly<{ png: string; page: Seen; points: readonly Readonly<{ kind: string; x: number; y: number; selector: string; words: string }>[] }>;
 const MOST_DRAWN = 60_000_000;
@@ -66,7 +68,7 @@ function drawingProblems(d: any): string[] {
 
 /** A drawing in words: what is written on it and what each mark is on, then the picture itself. */
 export function drawingText(d: Drawing, mark: string, drawn: Omit<Drawn, "png">): string {
-  const spots = d.points.map((p) => `- ${p.kind === "arrow" ? "An arrow points at" : `A ${p.kind} is on`} ${p.selector}${p.words ? ` ("${p.words}")` : ""}`);
+  const spots = d.points.map((p) => `- ${p.kind === "arrow" ? "An arrow points at" : `A ${p.kind} is on`} ${p.selector}${p.words ? ` (${JSON.stringify(p.words)})` : ""}`);
   const first = drawn.same ? `The owner drew on the screen. Open the picture: the marks are laid over the page as it was on the owner's screen.${drawn.lost > 0 ? ` ${drawn.lost} of the things on it, such as a map or a video, could not be copied and may be blank there.` : ""}`
     : "The owner drew on the screen. The page could not be pictured as the owner saw it, so the picture holds the marks alone, on white. Go by what each mark is on, below, and ask the owner where that leaves a doubt.";
   return [first, mark, ...(d.text.trim() ? [`Written on it: ${d.text.trim()}`] : []), ...spots].join("\n");
@@ -75,7 +77,7 @@ export function drawingText(d: Drawing, mark: string, drawn: Omit<Drawn, "png">)
 /** What the agent reads: the words, and enough to find the spot without seeing it. */
 export function commentText(c: Comment): string {
   const spot = c.w > 0 ? `the area ${Math.round(c.w)}×${Math.round(c.h)}px at ${Math.round(c.x)}, ${Math.round(c.y)}` : `the point ${Math.round(c.x)}, ${Math.round(c.y)}`;
-  return `The owner's comment on the screen you are building:\n${c.text.trim()}\n\nWhere: ${c.path}, ${spot} in a ${c.width}×${c.height} window, on ${c.selector}${c.words ? ` ("${c.words}")` : ""}.\nFix it, look at the result at that size and the others, and end by saying in one sentence what you changed.`;
+  return `The owner's comment on the screen you are building:\n${c.text.trim()}\n\nWhere: ${c.path}, ${spot} in a ${c.width}×${c.height} window, on ${c.selector}${c.words ? ` (${JSON.stringify(c.words)})` : ""}.\nFix it, look at the result at that size and the others, and end by saying in one sentence what you changed.`;
 }
 
 /** The server in front of one task's dev server. `sockets` are its live-reload connections, both ends of each. */
@@ -288,7 +290,7 @@ export class Previews {
       if (size > (drawn ? MOST_DRAWN : 20_000)) throw new Refused([`that ${drawn ? "drawing is too large" : "comment is too long"}`]);
       parts.push(part);
     }
-    const comment = JSON.parse(Buffer.concat(parts).toString());
+    const { ownersOwn: _, asked: __, ...comment } = JSON.parse(Buffer.concat(parts).toString());
     if (what === "drew") return (this.drew(task, comment), json({ ok: true }));
     if (what === "answers") return (this.answer(task, comment), json(this.state(task)));
     const problems = drawn ? drawingProblems(comment) : commentProblems(comment);
@@ -309,7 +311,7 @@ export class Previews {
     const picture = await this.looks.under(task, d, { png: Buffer.from(d.png, "base64"), x: d.x, y: d.y, w: d.w, h: d.h });
     const { png, page, points, ...comment } = d, { png: whole, ...how } = picture;
     this.engine.store.event("drawing.pictured", task, { path: d.path, things: page.boxes.length, ...how });
-    return { ...comment, text: drawingText(d, this.files.keep("drawing.png", whole), how) };
+    return { ...comment, text: drawingText(d, this.files.keep("drawing.png", whole), how), ownersOwn: d.text };
   }
 
   /** Ends the dev server behind a preview and the server in front of it, and starts both again. The address stays. */
@@ -330,10 +332,14 @@ export class Previews {
   private answer(task: string, a: any): void {
     const { store } = this.engine, q = Number.isSafeInteger(a?.n) ? tourOf(this.engine, task)?.items[a.n] : undefined;
     // The questions may have been replaced since this page was opened.
-    if (!q || q.ask !== a.ask) throw new Refused(["the questions have changed, so read them again"]);
+    if (!q || q.ask !== a.ask) {
+      // What the owner wrote is kept all the same, as with a button whose act is refused.
+      if (typeof a?.answer === "string" && a.answer.trim() !== "") store.event("owner.wrote", task, { by: "owner", tool: ON_SCREEN, words: a.answer.slice(0, 3000) });
+      throw new Refused(["the questions have changed, so read them again"]);
+    }
     if (typeof a.answer !== "string" || a.answer.trim() === "" || a.answer.length > 3000) throw new Refused(["the answer is empty or too long"]);
     if (leaves(q, a.answer)) return answered(this.engine, task, a.n, a.answer);
-    const comment = { ...a.spot, text: `You asked: ${q.ask}\nThe owner's answer: ${a.answer.trim()}` }, problems = commentProblems(comment);
+    const comment = { ...a.spot, text: `You asked: ${q.ask}\nThe owner's answer: ${a.answer.trim()}`, ownersOwn: a.answer.trim(), asked: q.ask }, problems = commentProblems(comment);
     if (problems.length > 0) throw new Refused(problems);
     this.add(task, comment);
     answered(this.engine, task, a.n, a.answer.trim(), store.one("select max(id) id from comments where task = ?", task)!.id);

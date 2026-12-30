@@ -19,7 +19,8 @@ const MOST = 6;
 /** The longest that all of it may take, waiting for room included, and the longest that one run may. */
 const ALL_MS = 25 * 60_000, RUN_MS = 10 * 60_000;
 
-type Work = Readonly<{ task: string; attempt: string; base: string; sha: string }>;
+/** `small` work may land before every suite has run (queue.ts). */
+type Work = Readonly<{ task: string; attempt: string; base: string; sha: string; /** What it holds. */ tree: string; small: boolean }>;
 /** `moved` when the code it failed on holds more of main than the worktree of its builder does. */
 export type Broken = Readonly<{ why: string; moved: boolean }>;
 
@@ -40,7 +41,10 @@ export class Near {
   async broken(work: Work, signal: AbortSignal): Promise<Broken | null> {
     const { store } = this.engine, run = this.project.planning?.near;
     if (!run || !ruleOn(this.project, store, "near")) return null;
-    const began = store.now(), note = (verdict: string, more: object = {}): null => (store.event("near.ended", work.task, { attempt: work.attempt, verdict, ms: store.now() - began, ...more }), null);
+    // Unchanged since they passed in this try, it goes on: every suite still runs before it lands, on the main of then. Not so for small work.
+    const last = store.one("select data from events where type = 'near.ended' and ref = ? order by seq desc limit 1", work.task), was = last && JSON.parse(last.data);
+    if (!work.small && was?.attempt === work.attempt && was.verdict === "passes" && was.tree === work.tree) return null;
+    const began = store.now(), note = (verdict: string, more: object = {}): null => (store.event("near.ended", work.task, { attempt: work.attempt, tree: work.tree, verdict, ms: store.now() - began, ...more }), null);
     // The task's own checks have passed by now, so none of this takes of their time. It has a limit of its own.
     const goOn = this.engine.clocks.get(work.attempt)?.hold(), limited = AbortSignal.any([signal, AbortSignal.timeout(ALL_MS)]);
     try {

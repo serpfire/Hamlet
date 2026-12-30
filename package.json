@@ -10,6 +10,7 @@
     "test": "node test/run.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@babel/parser": "^7.29.21",
     "@dagrejs/dagre": "^3.1.5",
     "@excalidraw/excalidraw": "^0.18.1",

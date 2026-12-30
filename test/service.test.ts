@@ -18,12 +18,12 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   git(join(dir, "repo"), "add", "."), git(join(dir, "repo"), "commit", "--quiet", "-m", "x"), git(join(dir, "repo"), "push", "--quiet", "origin", "HEAD:main");
   writeFileSync(join(dir, "harness.json"), JSON.stringify({ name: "t", repo: "repo", work: "work", landChecks: [], deploys: [], allowChecks: ["node --version"], rules: { providers: { claude: 2 } }, room: { loadPerCore: 1000, freeMemory: 0 } }));
   mkdirSync(join(dir, "agents")), writeFileSync(join(dir, "agents/orchestrator.md"), "- Call every new thing after a river.\n"), writeFileSync(join(dir, "agents/builder.md"), "- Sing while you build.\n");
-  const steered: string[] = [], lines: string[] = [], briefs: string[] = [];
+  const steered: string[] = [], lines: string[] = [], briefs: string[] = [], efforts: [string, string | undefined][] = [];
   let took: () => void = () => {}, held: Promise<void> | undefined;
   const answered = new Promise<void>((resolve) => (took = resolve)), done = { ok: true, tokens: 1, turns: 1 };
   const claude = {
     run: async (call: WorkerCall) => {
-      if (call.mode === "orchestrate") return (lines.push(call.prompt), await held, { ...done, text: call.prompt.includes("[session] It is fixed.") ? "For the owner: It is fixed." : "Name it b." });
+      if (call.mode === "orchestrate") return (lines.push(call.prompt), efforts.push([call.prompt, call.effort]), await held, { ...done, text: call.prompt.includes("[session] It is fixed.") ? "Noted.\n\n**For the owner:** It is fixed." : "Name it b." });
       briefs.push(call.prompt);
       service.engine.askLead("s/a", "What should it be called?");
       await answered;
@@ -53,6 +53,12 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   const page = await (await fetch(`${door.origin}/api/chat?before=999999`, { headers: { cookie } })).json() as { lines: { from?: string; reply: boolean; note: boolean; text: string }[] };
   assert.deepEqual(page.lines.filter((l) => !l.note).map((l) => [l.reply, l.text]), [[true, "It is fixed."]]);
 
+  // Only a line of the owner's own gets more thought. A session's, the harness's and an agent's go as before.
+  await fetch(`${door.origin}/api/chat`, { method: "POST", headers: { "x-harness": "1", "sec-fetch-site": "same-origin", "content-type": "application/json", cookie }, body: JSON.stringify({ text: "What is slow?" }) });
+  for (let i = 0; i < 200 && !efforts.some(([l]) => l.includes("What is slow?")); i += 1) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(efforts.length >= 4, true);
+  for (const [said, effort] of efforts) assert.equal(effort, said.endsWith("What is slow?") ? "high" : undefined, said.slice(-80));
+
   // The slow lists give what they last said at once, and nothing before they were read.
   const work = async (query = ""): Promise<unknown> => (await fetch(`${door.origin}/api/sources${query}`, { headers: { cookie } })).json();
   assert.deepEqual([await work("?last"), await work(), await work("?last")], [{ last: null }, [], { last: [] }]);
@@ -62,6 +68,12 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   assert.deepEqual([await press("record_change", { title: "Louder bells" }, "session"), await press("take_back_change", { change: "change-1", why: "too loud" }, "session"), await press("take_back_change", { change: "change-1", why: "too loud" })], [200, 400, 200]);
   const progress = await (await fetch(`${door.origin}/api/progress`, { headers: { cookie } })).json() as { changes: { result: { state: string } }[] }, one = await (await fetch(`${door.origin}/api/task?id=s/a`, { headers: { cookie } })).json() as { run: { end: string } };
   assert.deepEqual([progress.changes[0].result.state, one.run.end], ["undoing", "Live"]);
+
+  // What the owner writes with a button is kept as the owner's, also when the act is refused. What a session writes there is not.
+  const pressed = store.one("select max(seq) s from events")!.s;
+  assert.equal(await press("hold_change", { task: "s/a", why: "a session's words" }, "session"), 400);
+  assert.equal(await press("hold_change", { task: "s/a", why: "no, not live yet" }), 400);
+  assert.deepEqual(store.all("select data from events where type = 'owner.wrote' and seq > ?", pressed).map((e) => JSON.parse(e.data)), [{ by: "owner", tool: "hold_change", words: "no, not live yet" }]);
 
   // The Agents screen has nothing in hand once the only change is live, and the sums still come.
   const agents = (await (await fetch(`${door.origin}/api/agents`, { headers: { cookie } })).json()) as { hands: unknown[]; room: { waiting: number }; day: { who: string }[] };
@@ -133,14 +145,14 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   assert.equal((await post({ text: "Why?", on: "ask-999" })).status === 200, false);
   await post({ text: "Why?", on });
   await until(() => lines.length === then + 2);
-  assert.match(lines.at(-1)!, /The page shows this of it[\s\S]*Why: [Tt]he owner wants this change to Hamlet undone: too loud[\s\S]*\n\n> Take back: Louder bells\n\nWhy\?$/);
+  assert.match(lines.at(-1)!, /The page shows this of it[\s\S]*Why: [Tt]he owner wants this change to Hamlet undone: too loud[\s\S]*\n\n> #\d+ Take back: Louder bells\n\nWhy\?$/);
   await until(() => store.one("select 1 from effects where kind = 'chat' and state != 'done'") === undefined);
-  assert.deepEqual([await beside(on), await beside("progress")], [[[false, "> Take back: Louder bells\n\nWhy?"], [true, "Name it b."]], []]);
+  assert.deepEqual([await beside(on), await beside("progress")], [[[false, `> #${idea.id} Take back: Louder bells\n\nWhy?`], [true, "Name it b."]], []]);
   // It goes on after the thing has left the page.
   store.run("update improvements set state = 'declined' where id = ?", idea.id);
   await post({ text: "And now?", on });
   await until(() => lines.length === then + 3);
-  assert.match(lines.at(-1)!, /no longer on the page[\s\S]*> Take back: Louder bells\n\nAnd now\?$/);
+  assert.match(lines.at(-1)!, /no longer on the page[\s\S]*> #\d+ Take back: Louder bells\n\nAnd now\?$/);
 });
 
 test("a thumbs up is a yes only to the question it stands on", async () => {
@@ -154,4 +166,9 @@ test("a thumbs up is a yes only to the question it stands on", async () => {
   assert.equal(questionIn(text, "s"), null, "words that fit both questions say yes to neither");
   assert.equal(questionIn(text, ""), null);
   assert.equal(questionIn("It is live. Is it right? Good.", "It is live."), null);
+});
+
+test("what stands after For the owner: is shown, wherever an answer says it, and nothing of an answer to the owner is lost", async () => {
+  const { forOwner } = await import("../src/service.ts");
+  for (const [words, own, shown] of [["For the owner: a", false, "a"], ["**For the owner:** a\n\nb", false, "a\n\nb"], ["Noted.\nFor the owner: a", false, "a"], ["I told them it is for the owner: a", false, "I told them it is for the owner: a"], ["For the owner: a", true, "a"], ["First.\n\nFor the owner: a", true, "First.\n\na"], ["Settled it. For the owner: a", false, "a"], ["**For the owner**: a", false, "a"], ["- For the owner: a", false, "a"], ["Ask it for the owner: a", false, "Ask it for the owner: a"], ["That did not work: x\nFor the owner: a", true, "That did not work: x\n\na"], ["Plain", true, "Plain"]] as const) assert.equal(forOwner(words, own).replace(/\n{3,}/g, "\n\n"), shown, words);
 });

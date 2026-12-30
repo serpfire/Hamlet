@@ -103,12 +103,30 @@ Start it again with the same command. It picks up where it was, and runs again w
 <details>
 <summary>Update Hamlet</summary>
 
-Press Control-C, then:
+When a newer version is out, a card on **Today** says so and has the command for it. Or do it by hand: [What's new](../CHANGELOG.md) lists what each update changed. Press Control-C, then:
 
 ```sh
-git pull
+git pull --no-rebase origin main
 ./start.sh ~/Hamlet/<name>/harness.json
 ```
+
+</details>
+
+<details id="the-update-stopped">
+<summary>The update stopped with an error</summary>
+
+Your projects and settings are outside the folder that updates, so nothing of them is lost. Look at what it says, in Hamlet's folder:
+
+| It says | Do this |
+|---|---|
+| `Your local changes … would be overwritten`, or `untracked working tree files would be overwritten` | You changed Hamlet's own code. Keep that on a branch of yours: `git switch -c mine`, then `git add -A` and `git commit -m "My changes"`. Then run the update again |
+| `CONFLICT` or `Automatic merge failed` | The update and a change of yours touch the same lines. `git merge --abort` puts everything back as it was. Or ask Claude Code, opened in that folder, to settle it and keep what both sides meant |
+| `couldn't find remote ref` | That version is still being published. Try again in a few minutes |
+| `Hamlet needs Node 24.2 or later` | The update is in. Start Hamlet the way you always do |
+| `EADDRINUSE` | Hamlet was still running. Stop it, then start it again |
+| Anything else | Run the command again. If it stops again, paste what it says into Claude Code, opened in that folder |
+
+After the first three, Hamlet starts as before with `./start.sh ~/Hamlet/<name>/harness.json`.
 
 </details>
 

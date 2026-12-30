@@ -5,6 +5,7 @@ import { cleanEnv, run } from "./exec.ts";
 import { pathsOverlap } from "./plan.ts";
 import type { Project } from "./project.ts";
 import type { FileDiff, Repo } from "./repo.ts";
+import { isTest } from "./unseen.ts";
 
 /** `part` is a part of the rule in rule.ts. `clear` is false when the thing done is the owner's whatever the reason, such as deleting
     data. When it is true the change may only fix or tighten what it touches, and that can be judged. */
@@ -102,5 +103,15 @@ export function printOf(files: readonly FileDiff[]): string {
   });
   return createHash("sha256").update(lines.join("\0")).digest("hex");
 }
+
+/** The same id without the change's test files, or null when it is nothing but those. A test file that the app itself brings in is not
+    left out (Repo.diff). Two versions with one core do the same to the app. */
+export function coreOf(files: readonly FileDiff[]): string | null {
+  const own = files.filter((f) => f.runs || !isTest(f.path));
+  return own.length === 0 ? null : printOf(own);
+}
+
+/** Whether what a change was found to do is outside its test files, so that a yes to it holds as long as the core is the same. */
+export const inCore = (f: Pick<Flag, "path">): boolean => f.path !== "" && !isTest(f.path);
 
 export const said = (flags: readonly Flag[]): string => flags.map((f) => `${f.path === "" ? "" : `${f.path}: `}${f.why}`).join("; ");

@@ -18,9 +18,13 @@ export function spare(engine: Engine): number {
   return ready ? 0 : Math.max(0, rules.slots - store.one("select count(*) n from attempts where state in ('running','checking')")!.n);
 }
 
+/** Those that are being told right now. */
+const telling = new WeakSet<Engine>();
+
 /** Looks once. What was told is kept, so a restart does not repeat it, and a task that starts begins the count again. While the
     tracked work waits for the owner to choose, nothing is told: there is nothing to start, and each telling uses the plan. */
-export function fill(engine: Engine, tell: (text: string) => void, waitsForChoice = false): void {
+export function fill(engine: Engine, tell: (text: string) => void | Promise<void>, waitsForChoice = false): void {
+  if (telling.has(engine)) return;
   const { store } = engine, now = store.now(), free = spare(engine), kept = store.setting("spare.told");
   // A full machine starts nothing, and a chat still going may be planning the very work this would ask for.
   if (engine.crowded() !== null || store.one("select 1 from effects where kind = 'chat' and state != 'done'")) return;
@@ -30,10 +34,13 @@ export function fill(engine: Engine, tell: (text: string) => void, waitsForChoic
   if (told === null || told.started !== started) return store.tx(() => store.set("spare.told", JSON.stringify({ since: now, next: now + FIRST_MS, gap: AGAIN_MS, started })));
   if (now < told.next) return;
   const minutes = Math.round((now - told.since) / 60_000);
-  // Told before it is kept, so a harness cut off between the two tells it again rather than never.
-  tell(`${free} of ${engine.rules.slots} places have been free for ${minutes} minutes, and no task is ready to fill them. Ask next_work what unlocks the most and start it now, by your rule for free places. If all that is left must wait, say for what in one line.`);
-  store.tx(() => {
+  // Told before it is kept, so a harness cut off between the two tells it again rather than never. Telling may take a while, since the tracker is read for it.
+  const said = tell(`${free} of ${engine.rules.slots} places have been free for ${minutes} minutes, and no task is ready to fill them. Ask next_work what unlocks the most and start it now, by your rule for free places. If all that is left must wait, say for what in one line.`);
+  const keep = (): void => store.tx(() => {
     store.set("spare.told", JSON.stringify({ ...told, next: now + told.gap, gap: Math.min(told.gap * 2, LONGEST_MS) }));
     store.event("spare.told", "service", { free, minutes });
   });
+  if (!(said instanceof Promise)) return keep();
+  telling.add(engine);
+  void said.then(keep).catch((error) => console.error("free places:", error)).finally(() => telling.delete(engine));
 }

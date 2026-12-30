@@ -6,7 +6,9 @@ Report everything you suspect. Read the code around it, its callers included, an
 - serious: it gives a wrong result, loses or exposes data, or breaks something that worked. Anything else is minor.
 - proof: a command that FAILS because of the defect and would pass once it is fixed, with any new test file it needs. It must start with one of: {{allowed_checks}}. Try it with try_proof before you file it, if you have that tool: it puts your file in place and runs it the right way. A proof in which no test runs is none. Use null when no command can show it.
 {{one_line_summary}}
+{{what_people_would_see}}
 {{written_by_hamlet}}
-- A second copy of something the repo already has is serious: name the file that has it. So is code that asks which provider or service it has instead of using their shared interface.
+- Work that breaks one of the rules for code below is serious, but a matter of style is minor unless its rule says otherwise. For a second copy, name the file that has the first.
+{{code_rules}}
 {{asked_of_this_one}}
 - Descriptions, comments and commit messages are claims, not evidence. Judge what the code does.

@@ -5,6 +5,7 @@ import { causesOf, type Cause } from "./causes.ts";
 import { Refused, type Engine } from "./engine.ts";
 import { type Joins, LessonTests, taskOf } from "./lesson-test.ts";
 import { LOOKS } from "./luck.ts";
+import { GROUPS } from "./groups.ts";
 import { BY_TYPE, type Row, type Store } from "./store.ts";
 import { ownersWord } from "./who.ts";
 
@@ -291,13 +292,27 @@ If nothing here is worth acting on, say so and stop.
 ${rows.join("\n")}${judged.length > 0 ? `\n\nTests that were looked at now:\n${judged.join("\n")}` : ""}${testing.length > 0 ? `\n\nLessons in a test:\n${testing.join("\n")}` : ""}`);
   }
 
-  suggest(title: string, why: string, loosens = false): number {
+  suggest(title: string, why: string, loosens = false, part: string | null = null): number {
     if (title.trim() === "" || why.trim() === "") throw new Refused(["give the change and the evidence for it"]);
+    if (part !== null) this.known(part);
     return this.store.tx(() => {
-      const { id } = this.store.one("insert into improvements (title, why, at, owner) values (?, ?, ?, ?) returning id", title.trim(), why.trim(), this.store.now(), loosens ? 1 : 0)!;
+      const { id } = this.store.one("insert into improvements (title, why, at, owner, part) values (?, ?, ?, ?, ?) returning id", title.trim(), why.trim(), this.store.now(), loosens ? 1 : 0, part)!;
       this.store.event("improvement.suggested", String(id), { title });
       return id;
     });
+  }
+
+  /** Puts suggested changes under another part of Hamlet, all or none. */
+  group(ids: readonly number[], part: string): void {
+    this.known(part);
+    this.store.tx(() => {
+      const missing = ids.filter((id) => this.store.run("update improvements set part = ? where id = ?", part, id) === 0);
+      if (missing.length > 0) throw new Refused([`there is no improvement ${missing.join(", ")}`]);
+    });
+  }
+
+  private known(part: string): void {
+    if (!Object.hasOwn(GROUPS, part)) throw new Refused([`part is one of ${Object.keys(GROUPS).join(", ")}`]);
   }
 
   /** The orchestrator owns the list and settles it, but for a suggestion that would loosen what guards the work, which is the owner's. */
@@ -305,7 +320,7 @@ ${rows.join("\n")}${judged.length > 0 ? `\n\nTests that were looked at now:\n${j
     this.store.tx(() => {
       const row = this.store.one("select * from improvements where id = ?", id);
       if (!row) throw new Refused([`there is no improvement ${id}`]);
-      if (row.owner === 1 && !ownersWord(by) && state !== "declined" && row.state === "open") throw new Refused([`improvement ${id} would loosen a limit, a review rule or what needs the owner, so only the owner can accept it`]);
+      if (row.owner === 1 && !ownersWord(by) && state !== "declined" && row.state === "open") throw new Refused([`improvement ${id} would loosen a limit, a review rule or what needs the owner, so only the owner can accept it. When the owner has said yes to it already, in the chat or on a card, use accept_on_yes`]);
       if (by !== "owner" && why.trim() === "") throw new Refused(["say why, or for one that is built, where that can be seen"]);
       // One that was accepted can turn out to be a double, or not to hold any more.
       const letGo = state === "declined" && row.state === "accepted" && row.built === null;

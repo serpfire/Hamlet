@@ -52,9 +52,9 @@ show() {
   if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop-late ]; then
     at="$(printf %s "$1" | sed 's#//127\.0\.0\.1:#//localhost:#')"
     powershell.exe -NoProfile -Command "Start-Process '$at'" >/dev/null 2>&1 && return
-    echo "Open this in your browser on Windows: $at"; return
+    echo "Open the link in $link in your browser on Windows, with localhost in place of 127.0.0.1. It holds your key, so it is not shown here."; return
   fi
-  { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && xdg-open "$1" >/dev/null 2>&1; } || echo "Open this in your browser: $1"
+  { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && xdg-open "$1" >/dev/null 2>&1; } || echo "Open the link in $link in your browser. It holds your key, so it is not shown here."
 }
 # The page opens by itself once the service has written its link.
 ( for _ in $(seq 1 60); do [ -s "$link" ] && { show "$(cat "$link")"; exit; }; sleep 0.5; done ) &

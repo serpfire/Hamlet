@@ -29,6 +29,19 @@ test("one running task whose followers wait for it still leaves places to fill",
   assert.match(told[0], new RegExp(`^${RULES.slots - 1} of `));
 });
 
+test("news that takes a while to tell is told once, and again when telling it failed", async (t) => {
+  const { engine, store } = setUp(), clock = { at: 0 };
+  let tries = 0, end: (error?: Error) => void = () => {};
+  store.now = () => 1_000_000 + clock.at * MINUTE;
+  const look = (minutes: number): void => (clock.at += minutes, fill(engine, () => (tries += 1, new Promise<void>((ok, no) => (end = (e) => (e ? no(e) : ok()))))));
+  look(0), look(5), look(1);
+  assert.deepEqual([tries, store.all("select 1 from events where type = 'spare.told'").length], [1, 0], "it is not kept as told before it is, and not told twice meanwhile");
+  t.mock.method(console, "error", () => {});
+  end(new Error("no tracker")), await new Promise((r) => setTimeout(r, 5));
+  look(1), end(), await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([tries, store.all("select 1 from events where type = 'spare.told'").length], [2, 1]);
+});
+
 test("a task that starts begins the count again", () => {
   const { engine, after } = setUp();
   after(0), after(5);

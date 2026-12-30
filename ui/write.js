@@ -29,14 +29,18 @@ const day = (ms) => new Date(ms).toLocaleDateString([], { weekday: "long", month
 /** A long line shows its first paragraph, and the rest is a tap away. */
 const LONG = 400;
 const opening = (text) => text.trim().split(/\n\s*\n/)[0];
-const folds = (c) => c.from !== "owner" && c.text.length > LONG && opening(c.text).length < c.text.trim().length;
+/** A question to the owner at the end stays in sight when the rest is folded. */
+const asks = (text) => { const last = text.trim().split(/\n\s*\n/).at(-1); return /\*\*[^*]*\?[^*]*\*\*/.test(last) ? last : null; };
+/** Hamlet's newest answer is never folded. */
+const newest = (lines) => lines.findLast((c) => c.reply)?.seq;
+const folds = (c, whole) => c.seq !== whole && c.from !== "owner" && c.text.length > LONG && opening(c.text).length < c.text.trim().length;
 
 export const Lines = {
   components: { Go, Said },
   props: ["lines", "here"],
-  setup: () => ({ time, day, folds, opening }),
+  setup: () => ({ time, day, folds, opening, asks, newest }),
   template: `<ul class="chat"><template v-for="(c, i) in lines" :key="c.seq"><li v-if="i === 0 || day(c.at) !== day(lines[i - 1].at)" class="day">{{ day(c.at) }}</li>
-      <li :data-line="c.seq" :class="{ me: c.from === 'owner', note: c.note, here: c.seq === here }"><p><strong>{{ c.note ? "Update" : c.reply ? "Hamlet" : c.from === "owner" ? "You" : "Claude session" }}</strong> <span class="mute">{{ time(c.at) }}<template v-if="c.from === 'owner' && c.read !== undefined"> · {{ c.read ? "👀 Read " + time(c.read) : "Not read yet" }}</template></span></p><template v-if="c.rows"><p class="sum">{{ c.head }}</p><dl class="rows"><div v-for="r in c.rows" :key="r.label" :class="r.kind"><dt>{{ r.label }}</dt><dd><p v-for="(x, n) in r.items" :key="n"><Go v-if="x.task" :to="{ kind: 'task', id: x.task }">{{ x.title }}</Go><template v-else>{{ x.title }}</template></p><p v-if="r.more" class="mute">and {{ r.more }} more</p></dd></div></dl></template><template v-else-if="folds(c)"><Said :text="opening(c.text)" to="chat" /><details class="rest"><summary>Read the rest</summary><Said :text="c.text.trim().slice(opening(c.text).length).trim()" to="chat" /></details></template><Said v-else :text="c.text" to="chat" /><p v-if="c.emoji" class="emoji" :aria-label="'Reactions: ' + c.emoji.join(' ')"><span v-for="e in c.emoji" :key="e">{{ e }}</span></p></li></template></ul>`,
+      <li :data-line="c.seq" :class="{ me: c.from === 'owner', note: c.note, here: c.seq === here }"><p><strong>{{ c.note ? "Update" : c.reply ? "Hamlet" : c.from === "owner" ? "You" : "Claude session" }}</strong> <span class="mute">{{ time(c.at) }}<template v-if="c.from === 'owner' && c.read !== undefined"> · {{ c.read ? "👀 Read " + time(c.read) : "Not read yet" }}</template></span></p><template v-if="c.rows"><p class="sum">{{ c.head }}</p><dl class="rows"><div v-for="r in c.rows" :key="r.label" :class="r.kind"><dt>{{ r.label }}</dt><dd><p v-for="(x, n) in r.items" :key="n"><Go v-if="x.task" :to="{ kind: 'task', id: x.task }">{{ x.title }}</Go><template v-else>{{ x.title }}</template></p><p v-if="r.more" class="mute">and {{ r.more }} more</p></dd></div></dl></template><template v-else-if="folds(c, newest(lines))"><Said :text="opening(c.text)" to="chat" /><details class="rest"><summary>Read the rest</summary><Said :text="c.text.trim().slice(opening(c.text).length).trim()" to="chat" /></details><div v-if="asks(c.text)" class="asks"><Said :text="asks(c.text)" to="chat" /></div></template><Said v-else :text="c.text" to="chat" /><p v-if="c.emoji" class="emoji" :aria-label="'Reactions: ' + c.emoji.join(' ')"><span v-for="e in c.emoji" :key="e">{{ e }}</span></p></li></template></ul>`,
 };
 
 /** Where the answer to the owner's newest line stands: waiting for a plan, next in turn, or what is being done for it. */
@@ -85,10 +89,11 @@ export const Composer = {
       <input ref="pick" type="file" multiple :accept="KINDS" hidden @change="add([...$event.target.files]); $event.target.value = ''" /></form>`,
 };
 
-/** The words selected on the page, or "" when they are in a box one writes in. */
+/** The words selected on the page, or "" when they are in a box one writes in, or in a command that is there to be copied: a reply
+    that opened would take the keys, and Cmd-C would copy nothing. */
 const chosenWords = () => {
   const chosen = getSelection(), node = chosen.anchorNode, el = node?.nodeType === 1 ? node : node?.parentElement;
-  return !el || el.closest("textarea, input, .pop, .composer, .board") ? "" : chosen.toString().trim();
+  return !el || el.closest("textarea, input, .pop, .composer, .board, .command") ? "" : chosen.toString().trim();
 };
 
 /** Words selected anywhere on the page are copied, and a reply that quotes them opens beside them, ready to type in. It goes
@@ -140,7 +145,8 @@ export const Selection = {
       if (await hub.act("rate", { thumb, words: quote.value, line, task: to.value === "chat" ? undefined : to.value }, thumb === "up" ? "Thumbs up" : "Thumbs down")) (shut(), getSelection().removeAllRanges());
     };
     const send = async (words, clear) => {
-      const body = `${quote.value.split("\n").map((l) => `> ${l}`).join("\n")}\n\n${words}`;
+      // A line ends here where it ends for who reads the quote (src/who.ts).
+      const body = `${quote.value.split(/\r\n?|[\n\u2028\u2029]/).map((l) => `> ${l}`).join("\n")}\n\n${words}`;
       if (await hub.write(to.value, body, part.value)) (clear(), shut(), getSelection().removeAllRanges());
     };
     const key = (e) => { if (e.key === "Escape" && at.value) (e.stopPropagation(), e.preventDefault(), shut()); };

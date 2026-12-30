@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { claudeArgs } from "../src/claude.ts";
+import { WEB_WORDS } from "../src/context-mode.ts";
 import { cleanEnv, guarded, run, SECRETS } from "../src/exec.ts";
 import { GITHUB_WORDS } from "../src/github-account.ts";
 import { keyIn, type Relay } from "../src/github-relay.ts";
@@ -37,9 +38,9 @@ test("the fence opens the relay's socket and nothing else, and without the relay
     assert.deepEqual({ ...on.sandbox, network: 0 }, { ...off.sandbox, network: 0 });
     assert.doesNotMatch(JSON.stringify(on.sandbox.credentials ?? {}), /mask|GH_|GITHUB/, "GitHub's sign-in is not given to Claude Code, hidden or not");
     for (const secret of SECRETS) assert.ok(on.sandbox.filesystem.denyRead.includes(secret) && on.permissions.deny.includes(`Read(/${secret}/**)`), secret);
-    assert.equal(a[a.indexOf("--append-system-prompt") + 1], GITHUB_WORDS);
+    assert.equal(a[a.indexOf("--append-system-prompt") + 1], mode === "orchestrate" ? `${GITHUB_WORDS}\n\n${WEB_WORDS}` : GITHUB_WORDS);
     assert.ok(!on.permissions.deny.includes("Bash(git push:*)") && on.permissions.deny.includes("Bash(git commit:*)"));
-    assert.ok(off.permissions.deny.includes("Bash(git push:*)") && !args(mode, null).includes("--append-system-prompt"));
+    assert.ok(off.permissions.deny.includes("Bash(git push:*)") && !args(mode, null).some((x) => x.includes(GITHUB_WORDS)));
   }
 });
 

@@ -1,6 +1,8 @@
 // Whether Hamlet gets better: its systems and how each one's numbers move, the changes made to it with what each one did, and
 // what comes next. The sums are made by code from the log. A change is written down by the session that switches it on.
+import { Builds, shownStage } from "./builds.ts";
 import { Refused } from "./engine.ts";
+import { groupOf, GROUPS } from "./groups.ts";
 import { BACK, EVERY, type Learning, MEASURES, NEXT, TIMES } from "./learn.ts";
 import type { Figures } from "./lesson-test.ts";
 import { LOOKS, verdict, type Verdict } from "./luck.ts";
@@ -40,6 +42,7 @@ type Result = Readonly<{ state: Verdict | "flat" | "early" | "none" | "test" | "
 export class Progress {
   private readonly store: Store;
   private readonly learning: Learning;
+  readonly builds: Builds;
   /** A comparison that has all its tasks never changes, so it is made once. */
   private readonly done = new Map<string, Result>();
   /** The systems move only when a task finishes. */
@@ -48,6 +51,7 @@ export class Progress {
   constructor(store: Store, learning: Learning) {
     this.store = store;
     this.learning = learning;
+    this.builds = new Builds(store);
   }
 
   // ---- What is written down ----
@@ -124,8 +128,8 @@ export class Progress {
   private changes(): Row[] {
     const undone = "(select i.built is not null from improvements i where i.id = c.undo) undone";
     return [
-      ...this.store.all(`select 'change-' || c.id id, c.title, c.why, c.does, c.system, c.measure, c.problem, c.trial, c.proof, c.at, c.undo, ${undone} from changes c`),
-      ...this.store.all("select 'idea-' || i.id id, i.title, i.why, '' does, null system, null measure, null problem, null trial, i.built proof, (select max(e.at) from events e where e.type = 'improvement.built' and e.ref = cast(i.id as text)) at, null undo, null undone from improvements i where i.built is not null and i.id not in (select improvement from changes where improvement is not null) and i.id not in (select undo from changes where undo is not null)"),
+      ...this.store.all(`select 'change-' || c.id id, c.title, c.why, c.does, c.system, c.measure, c.problem, c.trial, c.proof, c.at, c.undo, c.improvement, ${undone} from changes c`),
+      ...this.store.all("select 'idea-' || i.id id, i.title, i.why, '' does, null system, null measure, null problem, null trial, i.built proof, (select max(e.at) from events e where e.type = 'improvement.built' and e.ref = cast(i.id as text)) at, null undo, i.id improvement, null undone from improvements i where i.built is not null and i.id not in (select improvement from changes where improvement is not null) and i.id not in (select undo from changes where undo is not null)"),
     ].filter((c) => c.at !== null).sort((a, b) => b.at - a.at);
   }
 
@@ -212,7 +216,7 @@ export class Progress {
     const page = this.page() as Row, said = (name: string, x: unknown): string => `${name}: ${JSON.stringify(x)}`;
     const gives = (title: string, ...shows: string[]) => ({ title: title.replace(/\s+/g, " ").trim(), shows: shows.join("\n") });
     const idea = [...page.needs, ...page.weighed, ...page.waiting].find((i: Row) => `ask-${i.id}` === on), system = page.systems.find((s: Row) => s.key === on), change = page.changes.find((c: Row) => c.id === on);
-    if (idea) return gives(idea.title, `Suggested improvement ${idea.id}, not built yet. Why: ${idea.why}`);
+    if (idea) return gives(`#${idea.id} ${idea.title}`, `Suggested improvement ${idea.id}, not built yet. Why: ${idea.why}`);
     if (system) return gives(system.name, said("The system, by its last checks", system), said("Changes made to it", page.changes.filter((c: Row) => c.system === on).slice(0, 10).map((c: Row) => ({ title: c.title, result: c.result }))));
     if (change) return gives(change.title, said("A change to Hamlet, with its result", { why: change.why, does: change.does, result: change.result, beside: change.beside }));
     if (page.problem && on === `problem-${page.problem.key}`) return gives(page.problem.name, said("The biggest problem", page.problem), said("The newest tries it stopped", this.stopped(page.problem.key)));
@@ -227,15 +231,15 @@ export class Progress {
   }
 
   page(): object {
-    const { store } = this, { before } = this.visits(), all = this.changes();
+    const { store } = this, { before } = this.visits(), all = this.changes(), stages = this.builds.stages();
     const since = store.one(`select count(*) n from events where ${BY_TYPE} and type = 'task.done' and seq > ?`, Number(store.setting("learn.since") ?? 0))!.n;
-    const idea = (i: Row): object => ({ id: i.id, title: plain(i.title), why: i.why });
+    const idea = (i: Row): object => ({ id: i.id, title: plain(i.title), why: i.why, part: groupOf(i.title, i.part) });
     return {
-      needs: store.all("select id, title, why from improvements where state = 'open' and owner = 1 order by id").map(idea), weighed: store.all("select id, title, why from improvements where state = 'open' and owner = 0 order by id").map(idea),
+      needs: store.all("select id, title, why, part from improvements where state = 'open' and owner = 1 order by id").map(idea), weighed: store.all("select id, title, why, part from improvements where state = 'open' and owner = 0 order by id").map(idea),
       problem: this.problem(), systems: this.systems(), nextIn: Math.max(0, EVERY - since), enough: LOOKS[0], lessons: this.lessons(),
-      changes: all.map((c) => ({ id: c.id, title: plain(c.title), why: c.why, does: c.does, system: c.system, proof: c.proof, at: c.at, marked: c.id.startsWith("idea-"), fresh: before > 0 && c.at > before, result: this.result(c, all),
+      changes: all.map((c) => ({ id: c.id, improvement: c.improvement ?? undefined, title: plain(c.title), why: c.why, does: c.does, system: c.system, proof: c.proof, at: c.at, marked: c.id.startsWith("idea-"), fresh: before > 0 && c.at > before, result: this.result(c, all),
         beside: c.measure ? all.filter((x) => x.id !== c.id && x.id.startsWith("change-") && Math.abs(x.at - c.at) < TOGETHER).map((x) => ({ id: x.id, title: plain(x.title) })) : [] })),
-      waiting: store.all(`select id, title, why from improvements where state = 'accepted' and built is null order by ${NEXT}`).map(idea),
+      waiting: store.all(`select id, title, why, part from improvements where state = 'accepted' and built is null order by ${NEXT}`).map((i) => ({ ...idea(i), ...shownStage(stages.get(i.id)) })), builder: this.builds.builder(), parts: GROUPS,
     };
   }
 }

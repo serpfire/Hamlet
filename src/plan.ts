@@ -17,6 +17,8 @@ export type TaskPlan = Readonly<{
   out_of_scope?: string;
   untested?: string;
   same_behavior?: string;
+  /** Which hard cases it must hold up in, or why none applies (hard.ts). */
+  hard?: readonly string[];
   /** Why nobody can see a difference from it yet, for a task on the files of a screen (undrawn.ts). */
   draws_nothing?: string;
   /** Why it may start before the work in the owner's areas though it is in none (order.ts). */
@@ -27,12 +29,25 @@ export type TaskPlan = Readonly<{
   pull?: string;
   /** What this task finishes, such as issue:12. It is told when the work starts and when it is live. */
   source?: string;
+  /** The files it shares with a task that may run at the same time, and which part each of the two changes (apart.ts). */
+  apart?: readonly Apart[];
+  /** Why a chain of tasks this long is needed. The first task past the limit says it for all behind it. */
+  long_chain?: string;
 }>;
+/** One file that two tasks change side by side, said by either of them. */
+export type Apart = Readonly<{ with: string; file: string; parts: string }>;
 
 /** Why a task's work never goes live. It is built, checked and reviewed as any other, and can be looked at. */
 export const NEVER_LANDS = "only for work that is made to be looked at or tried and must not go live, such as a mock-up: why, in one line of at least 10 characters";
 export const isNever = (why: unknown): why is string => typeof why === "string" && why.trim().length >= 10;
 export const neverKey = (task: string): string => `never.${task}`;
+
+/** How many tasks may wait one behind the other before the plan has to say why. */
+export const CHAIN = 5;
+const WHY = 20;
+const isWhy = (why: unknown): why is string => typeof why === "string" && why.trim().length >= WHY;
+export const APART = `only when two tasks that can run together change separate parts of one file: with is the other task's key, file is that one file, listed by both, and parts says which part each of the two changes, by the names of its functions, sections or routes, in at least ${WHY} characters. Then neither waits for the other, and both builders are told. Not when one needs what the other makes, or for a file where every change lands on the same lines, such as a list or a generated file`;
+export const LONG_CHAIN = `only for the task that makes a chain longer than ${CHAIN} tasks, each waiting for the one before: why each step truly needs the last, in one line of at least ${WHY} characters`;
 
 const KEY = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -83,6 +98,44 @@ function loopKeys(tasks: readonly TaskPlan[]): string[] {
   }
 }
 
+/** What a task says of the files it shares, or null when that is not in the form it has to have. */
+const claims = (t: TaskPlan): readonly Apart[] | null => {
+  const said: unknown = t.apart ?? [];
+  return Array.isArray(said) && said.every((a) => typeof a?.with === "string" && typeof a.file === "string" && isWhy(a.parts)) ? said : null;
+};
+
+/** Whether the plan says that these two change separate parts of this file. It has to be the same one file in both. */
+const saidApart = (a: TaskPlan, b: TaskPlan, file: string): boolean => [[a, b], [b, a]].some(([by, other]) => claims(by)?.some((c) => c.with === other.key && c.file === file));
+
+/** What is wrong with what new tasks say of files they share: it has to be about another task of the plan, and a file that both list.
+    Only what is new is held to this, since a plan may change afterwards. */
+export const apartProblems = (plan: readonly TaskPlan[], added: readonly TaskPlan[]): string[] => added.flatMap((t) => (claims(t) ?? []).flatMap((c) => {
+  const other = [...plan, ...added].find((o) => o.key === c.with && o.key !== t.key);
+  return other === undefined ? [`${t.key}: apart names ${c.with}, which is no other task of this plan`] : [t, other].filter((o) => !o.files.includes(c.file)).map((o) => `${t.key}: apart names ${c.file}, which ${o.key} ${isDone(o) ? "has finished with, so nothing needs to be said" : "does not list by that name among its files"}`);
+}));
+
+/** How the plan keeper stands in for the files of finished work: nothing can clash with it, and nothing waits for it. */
+export const doneFiles = (key: string): string[] => [`.done/${key}`];
+const isDone = (t: TaskPlan): boolean => t.files[0] === doneFiles(t.key)[0];
+
+/** Each chain that these new tasks make longer than it may be without a reason, told once, at the first task past the limit.
+    `plan` is what the swarm has already. A plan with other faults is left to those. */
+export function chainProblems(plan: readonly TaskPlan[], added: readonly TaskPlan[]): string[] {
+  const all = [...plan, ...added];
+  if (planProblems(all).length > 0) return [];
+  const byKey = new Map(all.filter((t) => !isDone(t)).map((t) => [t.key, t])), memo = new Map<string, readonly string[]>();
+  const chain = (key: string): readonly string[] => {
+    const known = memo.get(key), deps = byKey.get(key)!.deps.filter((d) => byKey.has(d));
+    if (known) return known;
+    const longest = [...deps.map(chain).reduce((a, b) => (b.length > a.length ? b : a), []), key];
+    memo.set(key, longest);
+    return longest;
+  };
+  const above = ancestors(all), wrong = added.filter((t) => chain(t.key).length > CHAIN && ![t.key, ...above.get(t.key)!].some((k) => isWhy(byKey.get(k)?.long_chain)));
+  return wrong.filter((t) => !wrong.some((o) => above.get(t.key)!.has(o.key)))
+    .map((t) => `${t.key} is number ${chain(t.key).length} in a row of tasks that each wait for the one before: ${chain(t.key).join(", ")}. Take out each wait that is not needed. If all are, say so in long_chain of ${t.key}: ${LONG_CHAIN}`);
+}
+
 /** What is wrong with where a task comes from. A pull request is given by its number: an address can be another repository's, and landing would close it there. */
 export const oddSource = (source: string | null | undefined): string[] => (source?.startsWith("pull:") && !/^pull:[1-9]\d{0,8}$/.test(source) ? ["a source that is a pull request is pull: and its number, such as pull:287"] : []);
 
@@ -99,6 +152,8 @@ export function planProblems(tasks: readonly TaskPlan[]): string[] {
     ...(t.checks.length === 0 ? [`${t.key}: no check proves it is done`] : []),
     ...(t.files.length === 0 ? [`${t.key}: it names no files it may change`] : []),
     ...t.files.filter(badPath).map((f) => `${t.key}: ${JSON.stringify(f)} is not a path inside the repo or a "dir/**" folder`),
+    ...(claims(t) === null ? [`${t.key}: apart is ${APART}`] : []),
+    ...((t.long_chain ?? "") !== "" && typeof t.long_chain !== "string" ? [`${t.key}: long_chain is ${LONG_CHAIN}`] : []),
     ...t.deps.filter((d) => !known.has(d)).map((d) => `${t.key}: depends on ${d}, which is not in the plan`),
   ]);
   const loops = loopKeys(tasks);
@@ -107,7 +162,7 @@ export function planProblems(tasks: readonly TaskPlan[]): string[] {
   const clashes = tasks.flatMap((a, i) =>
     tasks.slice(i + 1).flatMap((b) => {
       if (a.key === b.key || above.get(a.key)?.has(b.key) || above.get(b.key)?.has(a.key)) return [];
-      const file = a.files.find((f) => b.files.some((g) => pathsOverlap(f, g)));
+      const file = a.files.find((f) => b.files.some((g) => pathsOverlap(f, g) && !(f === g && saidApart(a, b, f))));
       return file === undefined ? [] : [`${a.key} and ${b.key} could run together but both may change ${file}: add a dependency or split the file`];
     }),
   );

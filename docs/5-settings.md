@@ -23,6 +23,7 @@ Only `name`, `repo` and `work` are required. Paths are read from where the file 
 | `deploys` | `[]` | What to run after a landing. [More](3-your-project.md#put-it-live) |
 | `guides` | none | Files of yours for the agents: every one gets those in `rules`, and may open those in `skills`. [More](3-your-project.md#tell-every-agent-your-rules) |
 | `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. Hamlet starts no issue [until you choose](2-everyday-use.md#work-from-github-issues) |
+| `guide` | none | `{}` shows the **Guide** page. With `first`, the words of a change to ask for, it also leads someone new through that change, and `then` is what it offers next. Today then leaves out a provider that nobody is signed in to |
 | `apiKeys` | `[]` | `["claude"]` to pay by API key. [More](6-safety-and-cost.md#paying-for-claude) |
 
 ## On the Settings page
@@ -35,6 +36,7 @@ These work at once, with no restart, and outlast one:
 | **Agents at once** | How many work side by side, from 1 to 30 |
 | **Work in your areas goes first** | Work under **What comes first** starts before quick changes |
 | **Do not ask you about screen changes nobody can see** | Skips the question when a second reader agrees that nothing on the screen changed |
+| **Tell me about new versions** | Looks once a day whether there is a newer Hamlet, and shows a card on **Today**. [What it sends](6-safety-and-cost.md#what-leaves-your-computer) |
 | **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
 ![The Settings page: a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)
@@ -49,6 +51,8 @@ These work at once, with no restart, and outlast one:
 | **Answer your cards** | Let a held change go when an answer you gave about related work covers it | 10 a day |
 | **Undo a live change** | Take out one landed change that does harm | 3 a day |
 | **Read the live app's errors** | Watch the errors your app logs, if you set up `liveErrors` | 3 undos a day |
+| **Run live steps you said yes to** | Run a step from your `steps` list, each time on your own yes to it | 30 a day |
+| **Close or put off tracker items on your answer** | Take an issue out of the work, each time only on your answer about it. Shown where your tracker is Beads | 10 a day |
 
 All are on to begin with. You are told of each use.
 
@@ -74,7 +78,7 @@ All are on to begin with. You are told of each use.
 | `rules.turnMs` | `1800000` | The longest one turn may take, in milliseconds |
 | `rules.helper` | none | Stronger models that take over a task whose review problems outlast its agent's fixes |
 | `handoffAt` | `{ "default": 300000 }` | How many tokens a session holds before a fresh one takes over, by model |
-| `internet` | `[]` | Sites a builder may read, each by its exact host |
+| `internet` | `[]` | Sites a builder may read, each by its exact host. With any site here, the orchestrator may read them too and search the web, and on a Mac with the context-mode plugin for Claude Code it may read any public page |
 | `github` | `false` | Lets a builder read public GitHub |
 | `githubAccount` | `false` | Lets agents act on GitHub **as you**. Leave it off |
 | `lookups` | `[]` | Commands that answer a question about live data. Each has `name`, `run`, `about` and `for` |
@@ -128,7 +132,9 @@ All are on to begin with. You are told of each use.
 | `fileTimes` | none | A file with the seconds each test file may take |
 | `unusedCode` | none | A command that lists tests of code nothing uses |
 | `asks` | none | A script of yours that says which changes are yours to approve |
-| `planning` | none | Extra demands on a plan before it is built |
+| `planning` | none | Extra demands on a plan before it is built, such as `hard`: its builder tries the hard cases before review |
+| `steps` | none | A fixed list of steps on your live app, and the command that runs them. Each run needs your own yes |
+| `follow` | `[]` | Other checkouts, by their full path, whose copy of the main branch Hamlet keeps up to date |
 | `trial` | none | Rules tried on every second task, to measure whether they help |
 | `liveErrors` | none | How to read the errors your live app logs |
 | `answers` | none | A folder for a log of every question Hamlet asked you |

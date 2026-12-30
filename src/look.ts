@@ -14,8 +14,10 @@ import { Refused, type Engine } from "./engine.ts";
 import { cleanEnv, guarded, scratch } from "./exec.ts";
 import { showsOn } from "./ports.ts";
 import { commandWords, type Project } from "./project.ts";
+import { sessionOf } from "./plans.ts";
 import { processes } from "./processes.ts";
 import type { Repo } from "./repo.ts";
+import { screenLook } from "./screens.ts";
 import type { Row } from "./store.ts";
 import { findSpot } from "../ui/spot.js";
 
@@ -48,6 +50,8 @@ const IDLE_MS = 30 * 60_000;
 const WAIT_MS = 20_000, WAITS_MS = 60_000;
 /** How long a page may take to show the thing a question is about. */
 const FIND_MS = 20_000;
+/** What the browser says of work on a page that went elsewhere meanwhile. */
+const MOVED = /Execution context was destroyed|Cannot find context with specified id|interrupted by another navigation|net::ERR_ABORTED/;
 
 /** What a script can judge on a drawn page. Runs in the browser, so it uses nothing from this file. */
 function measure(minText: number): { blank: boolean; problems: string[]; blocks: string[] } {
@@ -223,6 +227,12 @@ export class Looks {
   /** What the project says an agent may do on its pages. */
   get about(): string | undefined {
     return this.preview.about;
+  }
+
+  /** The rules for screens, for a builder whose brief could not tell that its work is on one. Null once its session has them. */
+  rulesFor(attempt: string): string | null {
+    const { store } = this.engine, row = store.one("select t.id, t.files, a.provider from attempts a join tasks t on t.id = a.task where a.id = ?", attempt);
+    return row ? screenLook(store, this.project, { task: row.id, attempt, session: sessionOf(store, row.provider, attempt), files: JSON.parse(row.files) }) : null;
   }
 
   private get preview(): Preview {
@@ -507,12 +517,19 @@ export class Looks {
       const { context, origin } = await this.window(browser, task, port, { viewport: { width, height }, colorScheme: this.preview.scheme });
       try {
         const page = await context.newPage(), ends = Date.now() + wait;
-        await page.goto(origin + path, { waitUntil: "load", timeout: 30_000 });
+        // A page that goes on to another address, or loads anew, cuts off the opening or the search. Its next document is searched then.
+        const uncut = <T>(work: Promise<T>): Promise<T | null> => work.catch((error: Error) => { if (MOVED.test(error.message)) return null; throw error; });
+        await uncut(page.goto(origin + path, { waitUntil: "load", timeout: 30_000 })).catch((error: Error) => {
+          throw error.name === "TimeoutError" ? new Refused([`${path} did not finish opening in 30 seconds, so nothing on it could be looked for. See with the look tool what it waits for`]) : error;
+        });
         let left = group;
         while (left.length > 0) {
-          const found = await page.evaluate(`((find) => ${JSON.stringify(left.map((t) => t.on))}.map((on) => find(on) !== null))(${findSpot})`) as boolean[];
-          left = left.filter((_, i) => !found[i]);
-          if (Date.now() > ends) break;
+          const found = await uncut(page.evaluate(`((find) => ${JSON.stringify(left.map((t) => t.on))}.map((on) => find(on) !== null))(${findSpot})`) as Promise<boolean[]>);
+          if (found !== null) left = left.filter((_, i) => !found[i]);
+          if (Date.now() > ends) {
+            if (found === null) throw new Refused([`${path} kept loading anew for ${Math.round(wait / 1000)} seconds, so nothing on it could be looked for. That says nothing about your words. Find what makes the page load again, or ask about another page`]);
+            break;
+          }
           if (left.length > 0) await page.waitForTimeout(500);
         }
         missing.push(...left.map((t) => t.n));

@@ -72,6 +72,21 @@ export const Act = {
   template: `<Composer v-if="open" v-model="text" :label="label" :send="label" :busy="busy" focus style="flex:1 1 100%" @send="go"><button type="button" @click="open = false">Cancel</button></Composer><button v-else :class="{ main, undo }" :disabled="busy" @click="go()">{{ label }}</button>`,
 };
 
+/** A list that the owner opens or shuts, and that stays so on this device. `forced` opens it for as long as a search lasts, which is not kept. */
+export const Fold = {
+  props: { name: String, title: String, count: Number, open: Boolean, forced: Boolean },
+  setup(props) {
+    const key = `hamlet.open.${props.name}`, kept = localStorage.getItem(key), on = ref(kept === null ? props.open : kept === "1");
+    const moved = (e) => {
+      if (props.forced || e.target.open === on.value) return;
+      on.value = e.target.open;
+      localStorage.setItem(key, on.value ? "1" : "0");
+    };
+    return { on, moved };
+  },
+  template: `<details class="fold" :open="forced || on" @toggle="moved"><summary>{{ title }}<span v-if="count !== undefined" class="mute">{{ count }}</span></summary><slot /></details>`,
+};
+
 export const Decision = {
   components: { Composer, Go, Said },
   props: ["d"],
@@ -161,9 +176,11 @@ export const PlanRow = {
 export const Plans = {
   components: { Act, PlanRow },
   props: { brief: Boolean },
-  setup() {
+  setup(props) {
     const s = inject("hub").state;
-    return { s, when, PROVIDER, plans: computed(() => byEmail(s.value.plans)), missing: computed(() => s.value.plans.filter((p) => p.signedIn === false).length) };
+    // On the practice site a provider that nobody signed in to is left out once another one works: most people have only one.
+    const unused = computed(() => new Set(props.brief && s.value.guide?.first && s.value.plans.some((p) => p.active) ? s.value.plans.map((p) => p.provider).filter((name) => s.value.plans.every((p) => p.provider !== name || (p.signedIn === false && !p.active))) : []));
+    return { s, when, PROVIDER, resting: computed(() => Object.entries(s.value.resting).filter(([name]) => !unused.value.has(name))), plans: computed(() => byEmail(s.value.plans.filter((p) => !unused.value.has(p.provider)))), missing: computed(() => s.value.plans.filter((p) => p.signedIn === false).length) };
   },
-  template: `<p v-for="(why, name) in s.resting" :key="name" class="warn" role="status">{{ PROVIDER[name] ?? name }}: {{ why.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}.</p><ul :class="brief ? 'plans-brief' : 'plan-list'"><PlanRow v-for="p in plans" :key="p.provider + p.name" :p="p" :brief="brief" /></ul>`,
+  template: `<p v-for="[name, why] in resting" :key="name" class="warn" role="status">{{ PROVIDER[name] ?? name }}: {{ why.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}.</p><ul :class="brief ? 'plans-brief' : 'plan-list'"><PlanRow v-for="p in plans" :key="p.provider + p.name" :p="p" :brief="brief" /></ul>`,
 };

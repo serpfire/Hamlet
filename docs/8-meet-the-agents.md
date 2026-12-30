@@ -13,7 +13,7 @@ Who does what, and how to change what each one is told. No code needed.
 | **Screen reviewer** | Judges pictures of the finished screen, without seeing the code | [`screen-reviewer.md`](../agents/screen-reviewer.md) |
 | **Plan reader** | Reads a large plan before it is built | [`plan-reader.md`](../agents/plan-reader.md) |
 
-[`code-rules.md`](../agents/code-rules.md) holds the rules for the code itself. The orchestrator and every builder get it.
+[`code-rules.md`](../agents/code-rules.md) holds the rules for the code itself. The orchestrator, every builder and every reviewer of code get it. A change that breaks one of them comes back to its builder. What is only style is noted, unless your rule says that it is serious.
 
 You always have an orchestrator and builders. The others work when your `harness.json` asks for them: `reviewers` for both kinds of reviewer, `planning.reader` for the plan reader.
 

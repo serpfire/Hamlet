@@ -250,6 +250,8 @@ wait for my yes.
 
 ## Keep your changes when Hamlet updates
 
+When a newer version is out, a card on **Today** says what is new. What you have to do yourself stands first, under **Before you update**. The card has the command to copy, and nothing updates by itself.
+
 Your `harness.json`, your project's `agents` folder and `~/.harness/themes.css` are outside the download, so updates never touch them. For changes to Hamlet's own code, commit them on your branch and then:
 
 ```sh

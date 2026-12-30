@@ -1,7 +1,8 @@
 // A project's settings, read from its harness.json. One bad or unknown setting stops the service with every problem named.
+import type { Steps } from "./live.ts";
 import type { LiveErrors } from "./live-errors.ts";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { AskRule } from "./asks.ts";
 import { RULES, type Rules } from "./engine.ts";
 import { PARTS } from "./rule.ts";
@@ -28,7 +29,9 @@ export type Reviewer = Readonly<{ name: string; provider: string; model?: string
   pictures?: boolean;
 }>;
 /** A question an agent can ask of live data through the harness, which holds the sign-in. `run` is given the question as its last argument. */
-export type Lookup = Readonly<{ name: string; run: string; about: string; for: readonly string[] }>;
+export type Lookup = Readonly<{ name: string; run: string; about: string; for: readonly string[];
+  /** It takes long, so it runs beside the chat and its result comes as a new message (live.ts): how much of the machine it takes, as a check's width. */
+  later?: number }>;
 export type Project = Readonly<{
   /** The folder beside harness.json where the project adds to what its agents are told (agents.ts). */
   agents: string;
@@ -61,7 +64,7 @@ export type Project = Readonly<{
       With `lists`, a task says what else uses the part it changes and what was not looked up, with `cases` which cases its tests must prove, and with `scope` what is not part of it. The `reader` is a second agent that reads a plan
       of at least `files` files, on a guarded path, or with `waiting` tasks behind it, for at most `minutes`. It is the builders' own model at their effort, unless it names another. With `gaps` the regular look back counts what builders had to ask,
       with `base` a check that fails without the change too is not sent back (known.ts), and with `bites` work goes back when its new tests pass without it (bites.ts). `near` is a program that runs the tests a change most often breaks unnoticed, on the last commit of the checkout it stands in, before any review (near.ts). Each can be left out. */
-  planning: Readonly<{ tests?: string; lists?: boolean; cases?: boolean; scope?: boolean; gaps?: boolean; base?: boolean; bites?: boolean; near?: string; reader?: Readonly<{ provider?: string; model?: string; effort?: string; files: number; waiting: number; minutes: number }> }> | null;
+  planning: Readonly<{ tests?: string; lists?: boolean; cases?: boolean; scope?: boolean; gaps?: boolean; base?: boolean; bites?: boolean; hard?: boolean; seen?: boolean; near?: string; reader?: Readonly<{ provider?: string; model?: string; effort?: string; files: number; waiting: number; minutes: number }> }> | null;
   /** The programs a plan's checks may start with, such as "node --test" or "npm test". */
   allowChecks: readonly string[];
   /** How to run one failed test file by itself, for the checks that begin with `check`. FILE is the file, as the run printed it. */
@@ -71,6 +74,11 @@ export type Project = Readonly<{
   /** How a change is told to be the owner's to decide. Left out, any change to a guarded path is. */
   asks: AskRule | null;
   lookups: readonly Lookup[];
+  /** Other checkouts of this project on this machine, by full path, whose copy of main is kept as new as Hamlet's own: lookups and the
+      tracker's checks read files there. Only that one ref is moved, and never what is checked out. */
+  follow: readonly string[];
+  /** The fixed list of live steps the owner may say yes to, and the one script that says what each would do and does it (live.ts). Left out, there are none. */
+  steps: Steps | null;
   /** How the errors that the live app logs are read, and how often (live-errors.ts). Left out, nobody watches them. */
   liveErrors: LiveErrors | null;
   /** A file with what the owner decided before, one JSON object a line, or several. Read for `past_decisions`, and never shown to a builder. */
@@ -147,6 +155,9 @@ export type Project = Readonly<{
   /** The folder that holds the log of every question asked of the owner, for any session on this machine. Left out, none is written. */
   answers: string | null;
   batch: number;
+  /** Shows the Guide page, for someone new to Hamlet. With `first`, the words of a first change to ask for, it also leads them through that
+      one, and `then` is what it offers to ask for next. Left out, there is neither. */
+  guide: Readonly<{ first?: string; then?: string }> | null;
   rules: Rules;
 }>;
 
@@ -169,10 +180,10 @@ function isCommand(text: unknown): boolean {
 }
 
 const wholes = (of: any, names: readonly string[]): boolean => names.every((n) => Number.isInteger(of?.[n]) && of[n] > 0);
-const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
-  && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites].every((x) => x === undefined || typeof x === "boolean") && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
+const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
+  && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites, p.hard, p.seen].every((x) => x === undefined || typeof x === "boolean") && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
 
-const DEFAULTS = { liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
+const DEFAULTS = { guide: null, steps: null, liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], follow: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
 
 export function readProject(file: string): Project {
   const at = resolve(file, "..");
@@ -183,7 +194,7 @@ export function readProject(file: string): Project {
   const problems = [
     ...Object.keys(raw).filter((k) => !known.includes(k)).map((k) => `${k} is not a setting`),
     ...["name", "repo", "work"].filter((k) => typeof raw[k] !== "string" || raw[k] === "").map((k) => `${k} is missing`),
-    ...["setup", "setupWrites", "landChecks", "generated", "early", "buildChecks", "quickChecks", "allowChecks", "reruns", "reviewers", "apiKeys", "deploys", "sources", "takes", "far", "tests", "lookups", "decided"].filter((k) => !Array.isArray(all[k])).map((k) => `${k} is not a list`),
+    ...["setup", "setupWrites", "landChecks", "generated", "early", "buildChecks", "quickChecks", "allowChecks", "reruns", "reviewers", "apiKeys", "deploys", "sources", "takes", "far", "tests", "lookups", "follow", "decided"].filter((k) => !Array.isArray(all[k])).map((k) => `${k} is not a list`),
     ...(Array.isArray(all.reviewers) ? all.reviewers : []).flatMap((r: any, i: number) => ["name", "provider", "focus"].filter((k) => typeof r?.[k] !== "string").map((k) => `reviewers[${i}].${k} is missing`).concat(Array.isArray(r?.paths) ? [] : [`reviewers[${i}].paths is not a list`])),
     ...(Array.isArray(all.setupWrites) ? all.setupWrites : []).filter((p: unknown) => typeof p !== "string" || !/^\/[^/]+\/[^/]+\/./.test(p) || p.split("/").includes("..")).map((p: unknown) => `setupWrites: ${JSON.stringify(p)} is not a folder by its full path, or is too wide`),
     ...(Array.isArray(all.sources) ? all.sources : []).filter((s: any) => !["issue", "bead", "pull"].includes(s)).map((s: any) => `sources: ${JSON.stringify(s)} is not one; use "issue" or "pull"`),
@@ -198,14 +209,18 @@ export function readProject(file: string): Project {
     ...(Array.isArray(all.far) && all.far.length > 0 ? ["far: this version runs on one machine"] : []),
     ...(Array.isArray(all.tests) ? all.tests : []).filter((x: any) => typeof x?.under !== "string" || !/FILE|REST/.test(x?.run ?? "")).map((x: any) => `tests: ${JSON.stringify(x)} needs the folder it is for, and a run that holds FILE or REST`),
     ...(Array.isArray(all.lookups) ? all.lookups : []).filter((x: any) => [x?.name, x?.run, x?.about].some((v) => typeof v !== "string" || v === "") || !Array.isArray(x.for) || x.for.some((w: unknown) => w !== "orchestrator" && w !== "builder")).map((x: any) => `lookups: ${JSON.stringify(x)} needs a name, a run, what it is about, and whom it is for: orchestrator, builder or both`),
+    ...(Array.isArray(all.lookups) ? all.lookups : []).filter((x: any) => x?.later !== undefined && !(Number.isInteger(x.later) && x.later > 0 && Array.isArray(x.for) && x.for.every((w: unknown) => w === "orchestrator"))).map((x: any) => `lookups: ${JSON.stringify(x)} has a later that is not a whole number above 0, or is for others than the orchestrator, who alone is told a result later`),
+    ...(Array.isArray(all.follow) ? all.follow : []).filter((p: unknown) => typeof p !== "string" || !isAbsolute(p)).map((p: unknown) => `follow: ${JSON.stringify(p)} is not a checkout by its full path`),
+    ...(all.steps === null || (typeof all.steps?.run === "string" && all.steps.run !== "" && Array.isArray(all.steps.list) && all.steps.list.length > 0 && all.steps.list.every((s: any) => /^[a-z][a-z0-9-]*$/.test(s?.name ?? "") && typeof s.about === "string" && s.about !== "")) ? [] : ["steps needs a run, and a list with a short lowercase name and an about for each"]),
     ...(all.asks === null || (typeof all.asks?.script === "string" && Object.values(all.asks.classes ?? { x: 0 }).every((c: any) => c === null || (Object.hasOwn(PARTS, c?.part) && typeof c.clear === "boolean")) && Array.isArray(all.asks.migrations ?? [])) ? [] : ["asks needs a script, and for each class a part of the rule and whether it can be cleared"]),
     ...(all.trial === null || ([all.trial?.name, all.trial?.rules].every((v) => typeof v === "string" && v !== "") && Number.isInteger(all.trial.each) && all.trial.each > 0) ? [] : ["trial needs a name, the file its rules are in, and each: how many tasks a side"]),
-    ...(all.liveErrors === null || ([all.liveErrors?.where, all.liveErrors?.question].every((v) => typeof v === "string" && v !== "") && wholes(all.liveErrors, ["minutes", "days"]) && all.liveErrors.minutes >= 5 && (all.lookups ?? []).some?.((l: any) => l?.name === all.liveErrors.where)) ? [] : ["liveErrors needs where, one of the lookups, a question, and the whole numbers minutes, 5 or more, and days"]),
+    ...(all.liveErrors === null || ([all.liveErrors?.where, all.liveErrors?.question].every((v) => typeof v === "string" && v !== "") && wholes(all.liveErrors, ["minutes", "days"]) && all.liveErrors.minutes >= 5 && (all.lookups ?? []).some?.((l: any) => l?.name === all.liveErrors.where && l.later === undefined)) ? [] : ["liveErrors needs where, one of the lookups that answer at once, a question, and the whole numbers minutes, 5 or more, and days"]),
     ...(all.answers === null || typeof all.answers === "string" ? [] : ["answers is not a folder"]),
     ...(all.fileTimes === null || (typeof all.fileTimes === "string" && /^[\w.-][\w./-]*$/.test(all.fileTimes)) ? [] : ["fileTimes is not the path of a file in the repo"]),
-    ...(all.planning === null || isPlanning(all.planning) ? [] : ["planning has tests, a command; lists, cases, scope, gaps, base and bites, true or false; and reader, with the whole numbers files, waiting and minutes"]),
+    ...(all.planning === null || isPlanning(all.planning) ? [] : ["planning has tests, a command; lists, cases, scope, gaps, base, bites, hard and seen, true or false; and reader, with the whole numbers files, waiting and minutes"]),
     ...(Array.isArray(all.landChecks) ? all.landChecks : []).filter((c: any) => c?.off !== undefined && !(/^[a-z][a-z-]*$/.test(c.off?.name ?? "") && c.off.name !== "unused-code" && typeof c.off.run === "string" && c.off.run !== "")).map((c: any) => `landChecks: ${JSON.stringify(c)} needs in off a short lowercase name and a run`),
     ...(all.unusedCode === null || (typeof all.unusedCode === "string" && all.unusedCode !== "") ? [] : ["unusedCode is not a command"]),
+    ...(all.guide === null || (typeof all.guide === "object" && !Array.isArray(all.guide) && Object.entries(all.guide).every(([k, v]) => ["first", "then"].includes(k) && typeof v === "string" && v.trim() !== "")) ? [] : ["guide has first and then, each the words to ask for, or is {} for the Guide page alone"]),
     ...(all.turn === null || typeof all.turn === "string" ? [] : ["turn is not a command"]),
     ...(typeof all.github === "boolean" ? [] : ["github is not true or false"]),
     ...(typeof all.githubAccount === "boolean" ? [] : ["githubAccount is not true or false"]),

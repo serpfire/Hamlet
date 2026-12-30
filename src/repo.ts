@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { cleanEnv, guarded, run, type Ran } from "./exec.ts";
 import { Refused } from "./engine.ts";
 import { pathsOverlap } from "./plan.ts";
@@ -11,7 +11,11 @@ import type { Project } from "./project.ts";
 
 export class GitError extends Error {}
 export type Built = Readonly<{ base: string; head: string; landed: Readonly<Record<string, string>>; conflicts: readonly Readonly<{ task: string; files: readonly string[] }>[]; waits: readonly string[] }>;
-export type FileDiff = Readonly<{ path: string; added: number; removed: number; patch: string }>;
+/** `runs` marks a test file that the app may run. */
+export type FileDiff = Readonly<{ path: string; added: number; removed: number; patch: string; runs?: true }>;
+
+/** The files that can bring in another by its name. */
+const CODE = ["js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx", "vue", "svelte", "html", "json", "sh"].map((e) => `*.${e}`);
 
 const slug = (task: string): string => task.replace("/", "--");
 const lines = (text: string): string[] => text.split("\n").filter((l) => l !== "");
@@ -55,12 +59,12 @@ export class Repo {
     return { dir: join(all, name), common };
   }
 
-  private raw(cwd: string, args: readonly string[]): Promise<Ran> {
+  private raw(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Ran> {
     const id = { GIT_AUTHOR_NAME: "harness", GIT_AUTHOR_EMAIL: "harness@localhost", GIT_COMMITTER_NAME: "harness", GIT_COMMITTER_EMAIL: "harness@localhost", GIT_TERMINAL_PROMPT: "0" };
     const own = this.gitFolder(cwd), plain = ["-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
     const [program, given, env] = own === null ? ["git", [...plain, ...args], cleanEnv(id)] as const
       : [...guarded("git", [`--git-dir=${own.dir}`, `--work-tree=${cwd}`, ...plain, ...args], cwd, false, [own.common], ["config", "config.worktree", "hooks", "info/attributes"].map((f) => join(own.common, f))), cleanEnv({ ...id, GIT_COMMON_DIR: own.common })] as const;
-    return run(program, given, { cwd, env, keep: MOST_KEPT }).then((ran) => {
+    return run(program, given, { cwd, env, keep: MOST_KEPT, ...(signal ? { signal } : {}) }).then((ran) => {
       if (ran.out.length >= MOST_KEPT) throw new GitError(`git ${args[0]} answered more than this can hold, so none of it is used`);
       return ran;
     });
@@ -101,7 +105,45 @@ export class Repo {
   async fetchMain(): Promise<string> {
     const { repo, remote, main } = this.project;
     await this.git(repo, "fetch", "--quiet", remote, `+refs/heads/${main}:${this.upstream}`);
-    return this.git(repo, "rev-parse", this.upstream);
+    const now = await this.git(repo, "rev-parse", this.upstream);
+    this.newest = now;
+    // The looks that wait share the next turn, so that a checkout that hangs holds none of them up for long.
+    await (this.following = this.waiting ??= this.following.then(() => ((this.waiting = null), this.follow(this.newest))));
+    return now;
+  }
+
+  private following: Promise<void> = Promise.resolve();
+  private waiting: Promise<void> | null = null;
+  private newest = "";
+  /** The followed checkouts whose copy of main could not be brought up to date. */
+  private readonly stale = new Set<string>();
+  /** The longest that one round of a followed checkout may take. */
+  followMs = 60_000;
+  /** Hears once of a followed checkout that falls behind. */
+  onStale: (at: string, why: string) => void = () => {};
+
+  /** Brings the copy of main in the checkouts that lookups and the tracker read up to `now`, from this repo and not over the network. One
+      that holds a newer main already keeps it. A failure stops nothing here, and `onStale` hears of it. */
+  private async follow(now: string): Promise<void> {
+    for (const at of this.project.follow) {
+      const over = AbortSignal.timeout(this.followMs);
+      try {
+        const has = await this.raw(at, ["merge-base", "--is-ancestor", now, this.upstream], over);
+        const got = has.code === 0 ? has : await this.raw(at, ["fetch", "--quiet", "--no-tags", resolve(this.project.repo), `+${this.upstream}:${this.upstream}`], over);
+        if (got.code !== 0) throw new GitError(got.stopped ? `it took longer than ${this.followMs / 1000} seconds` : got.out.trim().slice(-1500));
+        this.stale.delete(at);
+      } catch (error) {
+        const why = (error as Error).message;
+        console.error(`the copy of main in ${at} was not brought up to date:`, why);
+        if (this.stale.has(at)) continue;
+        try {
+          this.onStale(at, why);
+          this.stale.add(at);
+        } catch (fault) {
+          console.error("nobody was told of that:", fault);
+        }
+      }
+    }
   }
 
   tree(task: string): string {
@@ -239,6 +281,12 @@ export class Repo {
     await this.git(path, "reset", "--quiet", "--soft", sha);
     await this.git(path, "update-ref", `refs/harness/task/${slug(task)}`, sha);
     return sha;
+  }
+
+  /** What is in the task's worktree now, as the commit `seal` would make of it, but one that nothing keeps. Null when it changed nothing. */
+  async asItStands(task: string): Promise<string | null> {
+    const base = await this.git(this.project.repo, "rev-parse", `refs/harness/base/${slug(task)}`), tree = await this.snapshot(task);
+    return tree === (await this.treeOf(base)) ? null : this.git(this.project.repo, "commit-tree", tree, "-p", base, "-m", `${task} as it stands`);
   }
 
   /** The id of exactly what is in the task's worktree now. */
@@ -448,7 +496,34 @@ export class Repo {
   }
 
   async diff(from: string, to: string): Promise<FileDiff[]> {
-    return this.files(await this.git(this.project.repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", from, to));
+    const files = this.files(await this.git(this.project.repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", from, to));
+    const runs = await this.runsTests(to, files.map((f) => f.path).filter(isTest));
+    return files.map((f) => (runs(f.path) ? { ...f, runs: true } : f));
+  }
+
+  /** Which of these test files the app may run: code that is no test holds their name in a quoted text, or a test file that the app may run
+      does. That of another file with the same name is enough to say yes. All of them, when it could not be found out. One that is loaded by a pattern
+      alone, or only from beside it in a `__tests__` folder, is not found. */
+  private async runsTests(sha: string, tests: readonly string[]): Promise<(path: string) => boolean> {
+    // What stands outside a folder of tests can only name what is in it with the folder.
+    const named = (path: string): string => (/(?:^|\/)(__tests__\/.*)$/.exec(path)?.[1] ?? basename(path)).replace(/\.\w+$/, "").replace(/\/index$/, "");
+    // The longest name first, or one that begins another would be found in its place.
+    const holders = new Map<string, string[]>();
+    for (let ask = [...tests]; ask.length > 0; ask = [...new Set(ask.flatMap((t) => holders.get(t)!))].filter((p) => isTest(p) && !holders.has(p))) {
+      const ran = await this.raw(this.project.repo, ["grep", "-I", "-o", "-P", "-e", `(?:${[...new Set(ask.map(named))].sort((a, b) => b.length - a.length).map((n) => n.replace(/[^\w/-]/g, "\\$&")).join("|")})(?=[^"'\x60]*["'\x60])`, sha, "--", ...CODE]);
+      if (ran.code !== 0 && ran.code !== 1) {
+        console.error("which tests the app runs could not be found out:", ran.out.trim().slice(-500));
+        return () => true;
+      }
+      const found = [...new Set(lines(ran.stdout))].map((l) => l.slice(sha.length + 1)).map((l) => [l.slice(0, l.lastIndexOf(":")), l.slice(l.lastIndexOf(":") + 1)]);
+      ask.forEach((t) => holders.set(t, found.filter(([path, name]) => name === named(t) && path !== t).map(([path]) => path)));
+    }
+    const runs = new Set<string>();
+    for (let was = -1; was !== runs.size; ) {
+      was = runs.size;
+      holders.forEach((by, t) => { if (by.some((p) => !isTest(p) || runs.has(p))) runs.add(t); });
+    }
+    return (path) => runs.has(path);
   }
 
   /** Whether a component's change stays inside its scripts, so nothing it is drawn from has changed. A file that is new or gone is
@@ -468,7 +543,7 @@ export class Repo {
     const fresh = (await Promise.all(paths.filter((p) => /\.(?:vue|svelte)$/.test(p)).map(async (p) => ({ p, was: await at(from, p), is: await at(to, p) })))).filter((f) => !f.was && f.is).map((f) => f.p);
     if (fresh.length === 0) return new Set();
     const holds = async (...find: string[]): Promise<string[]> => {
-      const ran = await this.raw(this.project.repo, ["grep", "-l", ...find, to, "--", ...["js", "mjs", "cjs", "ts", "mts", "jsx", "tsx", "vue", "svelte", "html", "json"].map((e) => `*.${e}`)]);
+      const ran = await this.raw(this.project.repo, ["grep", "-l", ...find, to, "--", ...CODE]);
       if (ran.code > 1) throw new GitError(`git grep (exit ${ran.code}): ${ran.out.trim().slice(-500)}`);
       return lines(ran.out).map((l) => l.slice(to.length + 1)).filter((p) => !isTest(p));
     };
@@ -583,14 +658,24 @@ export class Repo {
     return this.git(this.project.repo, "show", `${this.upstream}:${path}`);
   }
 
-  /** The files in which a commit and main as it was last fetched cannot be put together, found without touching any worktree. The
-      land queue fetches main at every step, and a fetch here could meet one of its own. */
-  async clashes(sha: string): Promise<string[]> {
+  /** The files in which a commit no longer fits on main as it was last fetched, found as the land queue would: `needs`, the
+     work it builds on that has not landed, goes on first, and then only what the commit itself changed. The queue fetches
+     main at every step, and a fetch here could meet one of its own. */
+  async clashes(sha: string, needs: readonly string[] = []): Promise<readonly string[]> {
+    let on = await this.upstreamNow();
+    for (const commit of [...needs, sha]) {
+      const put = await this.onto(on, commit);
+      if ("files" in put) return commit === sha ? put.files : this.torn(sha);
+      on = put.head;
+    }
+    return [];
+  }
+
+  /** The same with the commit's whole history, for when what it builds on does not fit itself: that may hide a clash of its own. */
+  private async torn(sha: string): Promise<readonly string[]> {
     const ran = await this.raw(this.project.repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", this.upstream, sha]);
-    if (ran.code === 0) return [];
-    // 1 is a clash, with the tree on the first line. Anything else is git's own trouble.
-    if (ran.code !== 1) throw new GitError(`git merge-tree: ${ran.out.trim().slice(-500)}`);
-    return lines(ran.stdout).slice(1);
+    if (ran.code > 1) throw new GitError(`git merge-tree: ${ran.out.trim().slice(-500)}`);
+    return ran.code === 0 ? [] : lines(ran.stdout).slice(1);
   }
 
   /** One file as main has it. A path that main does not have is matched by its end, when only one file fits. */

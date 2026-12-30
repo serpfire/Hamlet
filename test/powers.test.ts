@@ -1,4 +1,4 @@
-// The five powers of the orchestrator: what each lets it do, all that each refuses, and that only the owner's own hand switches one.
+// The powers of the orchestrator: what each lets it do, all that each refuses, and that only the owner's own hand switches one.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,12 +10,15 @@ import { callTool, makeTools, toolList } from "../src/control.ts";
 import { Engine, RULES } from "../src/engine.ts";
 import { grantEdit, notGrantable } from "../src/grants.ts";
 import type { Learning } from "../src/learn.ts";
+import { Live } from "../src/live.ts";
 import { isOdd, LiveWatch, rowsIn } from "../src/live-errors.ts";
 import type { Plans } from "../src/plans.ts";
 import { POWERS, powerOn, powersNow } from "../src/powers.ts";
 import type { Project } from "../src/project.ts";
 import { Queue } from "../src/queue.ts";
 import { Rulings } from "../src/rulings.ts";
+import { Settings } from "../src/settings.ts";
+import { Shelf } from "../src/shelf.ts";
 import { Store } from "../src/store.ts";
 import { NO_ROWS } from "../src/team.ts";
 import { update } from "../src/updates.ts";
@@ -23,7 +26,7 @@ import { update } from "../src/updates.ts";
 const HOUR = 3_600_000, SKILL = ".claude/skills/tidy/SKILL.md", WHY = "the figures it quotes are out of date";
 const helper = { models: [{ model: "fable", effort: "high", level: "Week (Fable)" }, { model: "opus", effort: "max" }], after: 2, perDay: 5, stopAt: 85, stopAtOpen: 60 };
 const rules = { ...RULES, slots: 0, helper, oneWay: { touches: [], paths: [".claude/hooks/**", ".claude/reference/guarded.md", "guard/**"] } };
-const project = { deploys: [], buildChecks: [], landChecks: [{ run: "node .claude/reference/named.md", paths: ["**"] }], batch: 6, allowChecks: ["true"], quickChecks: ["true"], early: [], track: null, models: { claude: "usual" }, rules, guides: { rules: ["CLAUDE.md"], skills: [".claude/skills/diagnose"] }, asks: { migrations: ["m/**"] } } as unknown as Project;
+const project = { steps: { run: "true", list: [{ name: "build", about: "b" }] }, deploys: [], buildChecks: [], landChecks: [{ run: "node .claude/reference/named.md", paths: ["**"] }], batch: 6, allowChecks: ["true"], quickChecks: ["true"], early: [], track: null, models: { claude: "usual" }, rules, guides: { rules: ["CLAUDE.md"], skills: [".claude/skills/diagnose"] }, asks: { migrations: ["m/**"] } } as unknown as Project;
 const task = (key: string, deps: string[] = [], files = [`${key}.ts`]) => ({ key, title: key, brief: "b", deps, files, checks: ["true"] });
 const LIVE = { where: "database", question: "q", minutes: 15, days: 7 };
 
@@ -36,7 +39,7 @@ function hamlet(t?: TestContext) {
   const queue = new Queue(engine, repo as never, {} as never), judged = { ok: true }, asked: string[] = [];
   const rulings = new Rulings(engine, queue, {} as never, { judge: async (_: string, __: string, question: string) => (asked.push(question), { ok: judged.ok, why: "it does" }) } as never);
   const answers: (string | Error)[] = [], watch = new LiveWatch(engine, { lookUp: async () => { const a = answers.shift() ?? NO_ROWS; if (a instanceof Error) throw a; return a; } }, LIVE);
-  const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning, undefined, undefined, undefined, undefined, rulings, undefined, undefined, undefined, watch);
+  const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning, undefined, undefined, undefined, undefined, rulings, undefined, undefined, undefined, watch, new Live(engine, repo as never, rulings, {} as never, async () => null), new Shelf(engine, {} as never, rulings, {} as never));
   const call = (name: string, args: object, by = "orchestrator") => callTool(tools, name, args, by) as any;
   engine.createSwarm("s", "g", [task("a"), task("b"), task("c", ["b"])]);
   const live = (id: string, batch: number, paths = [`${id}.ts`]) => (store.run("update tasks set state = 'done' where id = ?", id), store.run("insert into commits (task, base, sha, paths) values (?, 'b', 'x', ?)", id, JSON.stringify(paths)), store.run("insert into cars (task, sha, state, batch, landed) values (?, 'x', 'landed', ?, ?)", id, batch, `sha-${id}`), store.event("car.live", id, { batch }));
@@ -48,10 +51,10 @@ function hamlet(t?: TestContext) {
 // ---- The switches ----
 
 test("each power is on unless the owner's own hand switches it off, and off it is neither listed nor to be used", async () => {
-  const h = hamlet(), GIVES = { "edit-protected": ["grant_edit"], "choose-model": ["choose_model"], "card-answers": ["release_on_card"], "undo-live": ["undo_live"], "live-errors": ["live_errors"] } as const;
+  const h = hamlet(), GIVES = { "edit-protected": ["grant_edit"], "choose-model": ["choose_model"], "card-answers": ["release_on_card"], "undo-live": ["undo_live"], "live-errors": ["live_errors"], "shelve-items": ["shelve_item"], "live-steps": ["live_step"] } as const;
   assert.deepEqual(Object.keys(GIVES), Object.keys(POWERS));
   h.live("s/a", 1);
-  const args: Record<string, object> = { grant_edit: { task: "s/b", file: SKILL, why: WHY }, choose_model: { task: "s/b", model: "usual", effort: "low", why: "it only renames a file" }, release_on_card: { task: "s/b", card: "s/a?1", why: WHY }, undo_live: { task: "s/a", why: WHY, after: "fix" }, live_errors: {} };
+  const args: Record<string, object> = { grant_edit: { task: "s/b", file: SKILL, why: WHY }, choose_model: { task: "s/b", model: "usual", effort: "low", why: "it only renames a file" }, release_on_card: { task: "s/b", card: "s/a?1", why: WHY }, undo_live: { task: "s/a", why: WHY, after: "fix" }, live_errors: {}, shelve_item: { item: "bd-1", how: "close", card: "s/a?1", why: WHY }, live_step: { step: "build", what: "1", words: "yes" } };
   for (const [power, names] of Object.entries(GIVES)) {
     for (const by of ["orchestrator", "session:abc", "relay:abc", "s/a#1"]) assert.throws(() => h.call("switch_power", { power, state: "off" }, by), /only [Tt]he owner/, by);
     assert.ok(names.every((n) => h.listed().includes(n)), power);
@@ -65,7 +68,7 @@ test("each power is on unless the owner's own hand switches it off, and off it i
   assert.ok(!h.listed().includes("switch_power"));
   assert.deepEqual(h.store.all("select data from events where type = 'power.switched' limit 2").map((e) => JSON.parse(e.data)), [{ was: "on", now: "off", by: "owner" }, { was: "off", now: "on", by: "owner" }]);
   h.call("switch_power", { power: "undo-live", state: "on" }, "owner");
-  assert.equal(h.store.one("select count(*) n from events where type = 'power.switched'")!.n, 10, "a press that changes nothing is no change");
+  assert.equal(h.store.one("select count(*) n from events where type = 'power.switched'")!.n, 14, "a press that changes nothing is no change");
   assert.throws(() => h.call("switch_power", { power: "helper", state: "off" }, "owner"), /power is one of/);
   assert.deepEqual(h.uses(), [], "a refusal is no use");
 });
@@ -243,7 +246,7 @@ test("The owner's answer to a card lets a related change go once a second reader
   assert.match(h.release(), /second reader checks/);
   assert.deepEqual([h.state(), h.uses()], ["held", []], "nothing goes before that");
   await h.judge();
-  assert.match(h.asked[0], /May the old rows go\?[^]*- yes: they go\n- no: they stay[^]*# What [Tt]he owner answered\n\nyes/);
+  assert.match(h.asked[0], /May the old rows go\?[^]*- yes: they go\n- no: they stay[^]*# What [Tt]he owner answered on the card [^\n]*\n\n<part-\w+>\nyes\n/);
   assert.equal(h.state(), "queued");
   const settled = JSON.parse(h.store.one("select data from events where type = 'change.settled'")!.data);
   assert.deepEqual([settled.by, settled.card, h.store.one("select by from yeses")!.by], ["orchestrator", h.card, "orchestrator"], "it is the orchestrator's act and not the owner's");
@@ -633,4 +636,12 @@ test("an answer that was cut in its last row gives the rows before it", () => {
   assert.equal(rowsIn(cut).length, 1);
   assert.equal(rowsIn(`${one}\n${one}\n(cut: there is more than is shown. 90 lines in all)`).length, 2);
   assert.throws(() => rowsIn(`${one}\n${one.slice(0, 20)}`));
+});
+
+test("every power has its switch on the Settings page, so that none can be missed there", () => {
+  const h = hamlet(), shown = (new Settings(h.engine, {} as never).page(Object.keys(POWERS)) as { powers: { power: string; label: string; on: boolean }[] }).powers;
+  assert.deepEqual(shown.map((p) => p.power).sort(), Object.keys(POWERS).sort());
+  assert.ok(shown.every((p) => p.on && p.label !== ""));
+  h.call("switch_power", { power: "shelve-items", state: "off" }, "owner");
+  assert.equal((new Settings(h.engine, {} as never).page(Object.keys(POWERS)) as { powers: { power: string; on: boolean }[] }).powers.find((p) => p.power === "shelve-items")?.on, false);
 });

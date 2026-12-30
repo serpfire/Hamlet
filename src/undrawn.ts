@@ -2,6 +2,7 @@
 // cannot tell (unseen.ts) counts only when the planner marked the task with a reason, nothing but the change's scripts is in
 // doubt, and a second reader confirms it from the change itself. The builder's word counts for nothing. In every other case, and whenever
 // something goes wrong on the way, the change is drawn: it is looked at twice and the owner is asked.
+import { blocks } from "./blocks.ts";
 import { Refused } from "./engine.ts";
 import type { Repo } from "./repo.ts";
 import type { Verdict } from "./review.ts";
@@ -46,13 +47,15 @@ export function markUndrawn(store: Store, task: string, why: string, by: string)
 
 const list = (lines: readonly string[]): string => lines.map((l) => `- ${l}`).join("\n");
 /** `others` are changed files that draw nothing themselves, such as a store. `asked` is what the owner was asked about the screen, and `refused` why an earlier version was not accepted. */
-const ask = (why: string, files: readonly string[], { others, asked, refused }: Readonly<{ others: readonly string[]; asked: readonly string[]; refused?: string }>): string => `Would anyone who uses this app see or notice any difference on any screen once this change is live? The planner says no, for this reason:
+const ask = (why: string, files: readonly string[], { others, asked, refused }: Readonly<{ others: readonly string[]; asked: readonly string[]; refused?: string }>): string => `Would anyone who uses this app see or notice any difference on any screen once this change is live? The planner says no, for the reason below. Do not take that as true. Judge every changed line of the files named.
 
-${why}
+${blocks([
+  ["The planner's reason", why], ["The files to judge", list(files)],
+  ...(others.length > 0 ? [["Judge these just as strictly. They draw nothing themselves, but a page shows what a store, a route or a helper gives it", list(others)] as const] : []),
+  ...(asked.length > 0 ? [["While this was built, the owner was asked about how its screen looks, which speaks against the planner's reason. Find out what each question is about, and whether this change shows it", list(asked)] as const] : []),
+  ...(refused === undefined ? [] : [["A reader refused this change before, perhaps in this same form, for this reason. Check whether it still holds", refused] as const]),
+])}
 
-Do not take that as true. Judge every changed line of these files:
-${list(files)}
-${others.length > 0 ? `\nJudge these just as strictly. They draw nothing themselves, but a page shows what a store, a route or a helper gives it:\n${list(others)}\n` : ""}${asked.length > 0 ? `\nWhile this was built, the owner was asked about how its screen looks, which speaks against the planner's reason. Find out what each question is about, and whether this change shows it:\n${list(asked)}\n` : ""}${refused === undefined ? "" : `\nA reader refused this change before, perhaps in this same form, for the reason below. Check whether it still holds:\n${refused}\n`}
 A script can hold what people see as much as a template can: words, labels, colors, number and date formats, sort orders. A calculation that a live page uses changes what that page shows when its result can differ for any input.
 For each file, find every caller of what changed in it, outside its tests, and follow it to the pages. ok is true only when you have seen for every changed line that no page runs it yet, or that every page which runs it shows and does exactly what it did: the same words, figures, order, colors, layout, addresses, history and timing. A new option counts as unused only when no caller passes it and leaving it out does what was done before.
 ok is false when anything could look, read, move or behave differently for anyone, in any state, or when you are not sure. why: one or two plain sentences with the file and line that decide it.`;

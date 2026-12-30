@@ -1,7 +1,7 @@
 // One run as a strip of time: what a change or a batch was doing at each moment, from its start until it was live. Nothing is
 // kept for this. It is read from the steps and events the harness writes down anyway, so every old run has one too.
 import { at as shareAt } from "./measure.ts";
-import type { Row, Store } from "./store.ts";
+import type { Reader, Row } from "./store.ts";
 import { isRelay, named as nameOf } from "./who.ts";
 
 /** What the time went to. "live" is the time a change was live before it was opened again, and counts for nothing. */
@@ -33,7 +33,7 @@ const CHOICE = ["decision.open", "decision.answered", "decision.withdrawn"];
 const marks = (types: readonly string[]): string => types.map((t) => `'${t}'`).join();
 
 /** What happened to one task, in order. A name with # is one of its tries, and one with ? a choice it asked for. */
-function eventsOf(store: Store, task: string): Event[] {
+function eventsOf(store: Reader, task: string): Event[] {
   return parsed([
     ...store.all(`select * from events where ref = ? and type in (${marks(TASK)})`, task),
     ...store.all(`select * from events where ref > ? and ref < ? and type in (${marks(TRY)})`, `${task}#`, `${task}$`),
@@ -41,19 +41,19 @@ function eventsOf(store: Store, task: string): Event[] {
   ]).sort((a, b) => a.seq - b.seq);
 }
 
-const batchEvents = (store: Store, batch: number | string): Event[] =>
+const batchEvents = (store: Reader, batch: number | string): Event[] =>
   parsed(store.all("select * from events where ref = ? and type in ('batch.started','batch.boarded','batch.moved','batch.blamed','batch.ended') order by seq", String(batch)));
 
 /** What a run is doing while none of its steps goes on, from each event that changes it. */
-function idleAfter(e: Event, later: readonly Event[], earlier: readonly Event[], store: Store): Idle | null {
+function idleAfter(e: Event, later: readonly Event[], earlier: readonly Event[], store: Reader): Idle | null {
   switch (e.type) {
-    case "task.ready": case "task.reopened": case "decision.answered": case "decision.withdrawn": return { kind: "wait", what: "Waited for a free place" };
+    case "task.ready": case "task.reopened": case "decision.answered": case "decision.withdrawn": return { kind: "wait", what: "Waited to start" };
     case "turn.ended": {
       // A choice it left with the owner stays what it waits for.
       const asked = earlier.findLast((x) => CHOICE.includes(x.type));
       return e.data.outcome !== "waiting" || asked?.type === "decision.open" ? null : { kind: "wait", what: "Waited for an answer" };
     }
-    case "attempt.failed": return { kind: "wait", what: "Waited for a free place" };
+    case "attempt.failed": return { kind: "wait", what: "Waited to start" };
     case "task.sent-back": return { kind: "wait", what: "Waited for its builder" };
     case "task.failed": return { kind: "wait", what: "Stopped and needed help", bad: true, ...(e.data.why ? { note: clip(e.data.why) } : {}) };
     case "look.waits": {
@@ -79,7 +79,7 @@ function idleAfter(e: Event, later: readonly Event[], earlier: readonly Event[],
 }
 
 /** The steps of one task: building with its checks, reviews, and its rides in a batch. */
-function stepsOf(store: Store, task: string, events: readonly Event[], now: number): Span[] {
+function stepsOf(store: Reader, task: string, events: readonly Event[], now: number): Span[] {
   const effects = store.all("select kind, data, state, began, ended, outcome from effects where key > ? and key < ? and kind in ('turn','reply','check','review') and began is not null order by began", `${task}#`, `${task}$`);
   const steps = effects.map((e): Span => {
     const to = e.ended ?? now, going = e.ended === null ? { going: true as const } : {}, base = { at: e.began, ms: to - e.began, ...going };
@@ -95,7 +95,7 @@ function stepsOf(store: Store, task: string, events: readonly Event[], now: numb
 }
 
 /** One ride: the tests of its batch, then the way out. A batch that stops lets its changes go without a word about each. */
-function ride(store: Store, task: string, from: Event, events: readonly Event[], now: number): Span[] {
+function ride(store: Reader, task: string, from: Event, events: readonly Event[], now: number): Span[] {
   const { batch } = from.data, of = batchEvents(store, batch).filter((x) => x.seq > from.seq);
   const off = events.find((x) => x.seq > from.seq && ["car.ejected", "task.sent-back", "car.live"].includes(x.type)), over = of.find((x) => x.type === "batch.ended");
   const last = [off, over].filter((x) => x !== undefined).sort((a, b) => a.seq - b.seq)[0], to = last?.at ?? now;
@@ -161,7 +161,7 @@ const totalsOf = (spans: readonly Span[]): Record<string, number> => spans.reduc
 const sum = (totals: Readonly<Record<string, number>>): number => Object.values(totals).reduce((a, b) => a + b, 0);
 
 /** One change, from the moment it could start. With `once`, only until it was first live, which is what Numbers measures. */
-export function runOf(store: Store, task: string, once = false): Run | null {
+export function runOf(store: Reader, task: string, once = false): Run | null {
   const all = eventsOf(store, task), first = all.find((e) => e.type === "task.ready");
   if (!first) return null;
   const live = once ? all.find((e) => e.type === "car.live") : undefined, events = live ? all.filter((e) => e.seq <= live.seq) : all;
@@ -177,7 +177,7 @@ export function runOf(store: Store, task: string, once = false): Run | null {
 }
 
 /** One batch, from when its changes were put together. */
-export function batchRun(store: Store, batch: number): (Run & Readonly<{ of: number; live: number; changes: readonly Readonly<{ task: string; title: string; back: boolean }>[] }>) | null {
+export function batchRun(store: Reader, batch: number): (Run & Readonly<{ of: number; live: number; changes: readonly Readonly<{ task: string; title: string; back: boolean }>[] }>) | null {
   const events = batchEvents(store, batch), first = events.find((e) => e.type === "batch.started");
   if (!first) return null;
   const title = (task: string): string => store.one("select title from tasks where id = ?", task)?.title ?? task;
@@ -216,7 +216,7 @@ export function batchRun(store: Store, batch: number): (Run & Readonly<{ of: num
 }
 
 /** The runs behind a number: every change of one size that went live in these days, with the slowest named. */
-export function slowest(store: Store, days: number, small: boolean, most = 40): object {
+export function slowest(store: Reader, days: number, small: boolean, most = 40): object {
   const rows = store.all("select e.ref task, min(e.at) at, t.title from events e join cars c on c.task = e.ref join tasks t on t.id = e.ref where e.type = 'car.live' and c.small = ? group by e.ref having min(e.at) >= ?", small ? 1 : 0, store.now() - days * 86_400_000);
   const runs = rows.flatMap((r) => { const run = runOf(store, r.task, true); return run ? [{ task: r.task as string, title: r.title as string, ms: run.ms, totals: run.totals }] : []; }).sort((a, b) => b.ms - a.ms);
   const totals = runs.reduce<Record<string, number>>((all, r) => Object.entries(r.totals).reduce((x, [k, ms]) => ({ ...x, [k]: (x[k] ?? 0) + ms }), all), {});

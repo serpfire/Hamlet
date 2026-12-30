@@ -35,8 +35,9 @@ const finders = (state) => [
   { find: `(?<![\\w/.:-])(?=[\\w@.-]+/)${CODE}`, to: (m) => ({ kind: "doc", id: m, label: m }) },
 ];
 
-/** Text split into plain pieces and links. */
+/** Text split into plain pieces and links. No state means that the text tells of something other than this project, so no name in it is one here. */
 export function piecesOf(text, state) {
+  if (state === null) return [text];
   const rows = finders(state);
   const all = new RegExp(rows.map((r) => `(${r.find.replace(/\((?!\?)/g, "(?:")})`).join("|"), "g");
   const out = [];
@@ -57,11 +58,15 @@ export function linkOf(href, state) {
   const [only, ...rest] = piecesOf(href, state);
   if (rest.length === 0 && typeof only === "object") return only;
   if (/^(https?:|mailto:|\/preview\/)/i.test(href)) return linkFrom("web", href);
-  return new RegExp(`^${CODE}$`).test(href) ? linkFrom("doc", href) : null;
+  return state !== null && new RegExp(`^${CODE}$`).test(href) ? linkFrom("doc", href) : null;
 }
 
 const chip = (link) => h(Go, { to: link, class: "chip" }, () => (PICTURE.test(link.label) ? h("img", { src: `/api/file?id=${link.id}`, alt: link.label, loading: "lazy" }) : link.label));
-const words = (text, state) => piecesOf(text, state).map((p) => (typeof p === "string" ? p : p.kind === "file" ? chip(p) : h(Go, { to: p }, () => p.label)));
+/** A word too long to be a plain one is marked, so that it alone may break where there is no room for it. */
+const plain = (text) => text.split(/(\S{13,})/).map((x, i) => (i % 2 ? h("span", { class: "lengthy" }, x) : x));
+/** The words of a parsed piece, without its marks. */
+const bare = (tokens) => tokens.map((t) => (t.tokens ? bare(t.tokens) : t.text ?? "")).join("");
+const words = (text, state) => piecesOf(text, state).flatMap((p) => (typeof p === "string" ? plain(p) : p.kind === "file" ? chip(p) : h(Go, { to: p }, () => p.label)));
 
 /** One piece of parsed text to what is drawn. Nothing in a message is ever read as HTML. */
 function draw(t, state) {
@@ -83,23 +88,28 @@ function draw(t, state) {
       const link = linkOf(t.href, state);
       return link ? h(Go, { to: link }, inside) : inside();
     }
-    case "image": return h(Go, { to: linkFrom("web", t.href) }, () => t.text || t.href);
+    case "image": {
+      const link = linkOf(t.href, state);
+      return link ? h(Go, { to: link }, () => t.text || t.href) : t.text || t.href;
+    }
     case "list": return h(t.ordered ? "ol" : "ul", t.ordered && t.start !== 1 ? { start: t.start } : {}, t.items.map((i) => h("li", i.tokens.map((x) => draw(x, state)))));
-    case "table": return h("div", { class: "scroll" }, h("table", { class: "numbers" }, [
+    case "table": return h("div", { class: "scroll" }, h("table", { class: ["numbers", t.header.length > 9 ? "most" : t.header.length > 4 ? "many" : t.header.length > 3 ? "some" : "few"] }, [
       h("thead", h("tr", t.header.map((c) => h("th", c.tokens.map((x) => draw(x, state)))))),
-      h("tbody", t.rows.map((r) => h("tr", r.map((c) => h("td", c.tokens.map((x) => draw(x, state))))))),
+      h("tbody", t.rows.map((r) => h("tr", r.map((c, i) => h("td", { "data-label": bare(t.header[i].tokens) || null }, c.tokens.map((x) => draw(x, state))))))),
     ]));
     case "text": return inside();
+    // A long name with escaped marks comes in pieces, and may break at each.
+    case "escape": return h("span", { class: "lengthy" }, t.raw);
     default: return t.raw;
   }
 }
 
-/** A message or a document as its writer meant it: lists, bold, code and links. */
+/** A message or a document as its writer meant it: lists, bold, code and links. `outside` is for text that is not about this project. */
 export const Rich = {
-  props: ["text"],
+  props: { text: null, outside: Boolean },
   setup(props) {
     const hub = inject("hub");
     const parsed = computed(() => lexer(String(props.text ?? ""), { gfm: true, breaks: true }));
-    return () => h("div", { class: "rich" }, parsed.value.map((t) => draw(t, hub.state.value)));
+    return () => h("div", { class: "rich" }, parsed.value.map((t) => draw(t, props.outside ? null : hub.state.value)));
   },
 };

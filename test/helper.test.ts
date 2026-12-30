@@ -165,4 +165,6 @@ test("how live errors are read is held to its form", (t) => {
   assert.deepEqual(read(good), good);
   assert.equal(read(null), null);
   for (const bad of [{ ...good, where: "other" }, { ...good, minutes: 1 }, { ...good, question: "" }, { ...good, days: 0 }, "often"]) assert.throws(() => read(bad), /liveErrors needs/);
+  Object.assign(lookups[0], { later: 5 });
+  assert.throws(() => read(good), /lookups that answer at once/);
 });

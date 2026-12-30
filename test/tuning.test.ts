@@ -9,6 +9,7 @@ import { Engine, RULES } from "../src/engine.ts";
 import type { Learning } from "../src/learn.ts";
 import type { Plans } from "../src/plans.ts";
 import type { Project } from "../src/project.ts";
+import { POWERS } from "../src/powers.ts";
 import { Queue } from "../src/queue.ts";
 import type { Repo } from "../src/repo.ts";
 import { changesSetting, type Change, Settings } from "../src/settings.ts";
@@ -22,7 +23,7 @@ function hamlet(at = ":memory:") {
   const store = new Store(at, () => 1), engine = new Engine(store, base), queue = new Queue(engine, { project } as unknown as Repo, {} as Checks);
   const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning), settings = new Settings(engine, queue);
   const call = (name: string, args: object = {}, by: "owner" | "orchestrator" = "owner") => callTool(tools, name, args, by);
-  return { store, engine, queue, settings, tools, call, running: () => store.all("select id from tasks where state = 'running' order by id").map((t) => t.id), agents: (value?: string) => call("set_setting", { setting: "agents", value }), page: () => settings.page(false) as any, undo: (n = 0) => call("undo_setting", { change: settings.history()[n].seq }) };
+  return { store, engine, queue, settings, tools, call, running: () => store.all("select id from tasks where state = 'running' order by id").map((t) => t.id), agents: (value?: string) => call("set_setting", { setting: "agents", value }), page: () => settings.page(null) as any, undo: (n = 0) => call("undo_setting", { change: settings.history()[n].seq }) };
 }
 const short = (h: readonly Change[]) => h.map((c) => [c.label, c.was, c.now, c.by, c.undo]);
 const HELPER = "A stronger model steps in when reviews keep failing";
@@ -120,4 +121,10 @@ test("a power that was switched is told with the changes, and only its own switc
   assert.equal(h.store.setting("power.off.undo-live"), "owner");
   flip(true), h.store.event("power.switched", "of-later", { was: "on", now: "off", by: "owner" });
   assert.deepEqual(h.settings.history().map((c) => [c.now, c.undo]), [["on", true], ["off", false]], "one this version does not know is left out");
+});
+
+test("the page shows only the powers that the project has a use for", () => {
+  const { settings } = hamlet();
+  assert.deepEqual((settings.page(["shelve-items", "undo-live"]) as any).powers, [{ power: "undo-live", label: "Undo a live change", on: true }, { power: "shelve-items", label: "Close or put off tracker items on your answer", on: true }]);
+  assert.equal((settings.page(Object.keys(POWERS)) as any).powers.length, Object.keys(POWERS).length, "each power there is has its name on the page");
 });

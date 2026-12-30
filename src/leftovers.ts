@@ -31,6 +31,10 @@ function open(store: Store): Finding[] {
   })).sort((a, b) => Number(b.severity === "serious") - Number(a.severity === "serious") || Number(b.on_what_landed) - Number(a.on_what_landed) || Math.min(1, a.file_changed_since) - Math.min(1, b.file_changed_since) || b.id - a.id);
 }
 
+/** Those a reviewer called serious, on the very code that is live, in files nobody touched since. */
+export const graveLeft = (store: Store): readonly Readonly<{ id: number; task: string; problem: string; at: number }>[] => open(store).filter((f) => f.severity === "serious" && f.on_what_landed && f.file_changed_since === 0)
+  .map((f) => ({ id: f.id, task: f.task, problem: f.problem, at: store.one("select max(at) at from events where ref = ? and type in ('car.landed', 'car.live')", f.task)?.at ?? store.now() }));
+
 type Failure = Readonly<{ name: string; kind: string; times: number; examples: readonly string[]; task?: string }>;
 const failureKey = (name: string): string => `leftover.${name}`;
 

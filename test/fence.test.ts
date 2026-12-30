@@ -22,7 +22,7 @@ async function rig(t: TestContext, setup: string[] = [], writes: string[] = []) 
   git(dir, "init", "-q", "--bare", "-b", "main", "origin.git"), git(dir, "clone", "-q", "origin.git", "repo");
   writeFileSync(join(repo, "a.txt"), "one");
   git(repo, "add", "a.txt"), git(repo, "commit", "-qm", "x"), git(repo, "push", "-q", "origin", "HEAD:main");
-  const project = { repo, work: join(dir, "work"), remote: "origin", main: "main", setup, setupWrites: writes, room: {} } as unknown as Project, it = new Repo(project);
+  const project = { repo, work: join(dir, "work"), remote: "origin", main: "main", setup, setupWrites: writes, follow: [], room: {} } as unknown as Project, it = new Repo(project);
   return { dir, repo, it, bench: new Bench(it), path: (await it.open("s/a", [])).path };
 }
 

@@ -28,17 +28,40 @@ const UNNAMED = "unnamed";
 export const LONGEST = 6000;
 const flat = (text: string): string => text.replace(/[*_`>]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
-/** The owner's own words in one line of the chat, or null when that line is not the owner's. What the owner writes on the Progress screen stands under
-    the name of a part of it, which is not the owner's word. */
-export function ownersLine(store: Store, seq: number): string | null {
-  const kept = store.one("select data from events where seq = ? and type = 'chat.line' and json_extract(data, '$.from') = 'owner'", seq);
-  if (!kept) return null;
-  const { text, on } = JSON.parse(kept.data);
-  return on ? String(text).split("\n\n").slice(1).join("\n\n") : String(text);
+/** How the line begins that a press on Build puts in the chat (Sources.ask). The press is the owner's. The words are those of tracker items and
+    pull requests, which anyone may have written. */
+export const PRESSED = "Build these as one swarm. ";
+
+/** One line of the owner's in the chat, as it is kept: the owner's own words, and apart from them the page's name for what they stand beside on the
+    Progress screen, which is not the owner's word. Null for a press on Build, whose words are not the owner's. */
+export function split(kept: string): Readonly<{ text: string; on: string | null; about: string }> | null {
+  const { text, on } = JSON.parse(kept), whole = String(text), end = on ? whole.indexOf("\n\n") : -1;
+  return whole.startsWith(PRESSED) ? null : { on: on ?? null, about: end < 0 ? "" : whole.slice(0, end), text: end < 0 ? whole : whole.slice(end + 2) };
 }
 
-/** What the owner wrote in a message, without the lines the owner quotes from someone else, and without how it ends. */
-const own = (line: string): string => flat(line.split("\n").filter((l) => !/^\s*>/.test(l)).join("\n")).replace(/[\s.!]+$/, "");
+/** The owner's own words in one line of the chat, or null when that line is not the owner's. */
+export function ownersLine(store: Store, seq: number): string | null {
+  const kept = store.one("select data from events where seq = ? and type = 'chat.line' and json_extract(data, '$.from') = 'owner'", seq);
+  return kept ? split(kept.data)?.text ?? null : null;
+}
+
+/** Where a line ends. Whoever writes a quote goes by the same, or a part of it would stand outside (ui/write.js). */
+const LINE = /\r\n?|[\n\u2028\u2029]/;
+/** Words of someone else's as a quote. */
+export const quoted = (words: string): string => words.split(LINE).map((l) => `> ${l}`).join("\n");
+/** A message in runs of lines, each run a quote or the owner's own. The one place that says what a quote is. */
+const runs = (message: string): Readonly<{ quote: boolean; lines: string[] }>[] => message.split(LINE).reduce<{ quote: boolean; lines: string[] }[]>((all, line) => {
+  const quote = /^\s*>/.test(line), last = all.at(-1);
+  return last?.quote === quote ? [...all.slice(0, -1), { quote, lines: [...last.lines, line] }] : [...all, { quote, lines: [line] }];
+}, []);
+/** What the owner wrote in a message, without the lines the owner quotes from someone else. */
+export const unquoted = (line: string): string => runs(line).filter((r) => !r.quote).flatMap((r) => r.lines).join("\n");
+/** All of a message for a reader, with each quote named, where it stands, as someone else's words. */
+export const quotesTold = (line: string): string => runs(line).map((r) => (r.quote ? `(here the owner quotes someone else: ${JSON.stringify(r.lines.map((l) => l.replace(/^\s*>/, "")).join(" ").replace(/\s+/g, " ").trim())})` : r.lines.join("\n"))).join("\n");
+/** An answer to a question, for a reader. One with nothing beside its quote quotes nobody: "> 90 days" is the answer itself. */
+export const answerTold = (answer: string): string => (unquoted(answer).trim() === "" ? answer : quotesTold(answer));
+/** What the owner wrote in a message, without the quotes and without how it ends. */
+const own = (line: string): string => flat(unquoted(line)).replace(/[\s.!]+$/, "");
 
 /** The words a session passes on, or null when it passes on none. A message in this chat is looked up, and has to be those words. One
     from elsewhere cannot be: it is kept as it was given, and shown to the owner. */

@@ -97,6 +97,29 @@ test("a built suggestion shows once: by its mark, and by what was written down o
   assert.deepEqual(page().changes.map((c: any) => [c.id, c.title, c.marked]), [["change-1", "Short words", false]]);
 });
 
+test("an improvement keeps its number once it is live, whoever wrote it down, and a change that is none has no number", () => {
+  const { learning, progress, page, at, pass } = fresh();
+  pass(MIN);
+  const [a, b] = ["One thing to do", "Another matter"].map((t) => learning.suggest(t, "why"));
+  [a, b].forEach((i) => (learning.settle(i, "accepted", "orchestrator", "yes"), learning.settle(i, "built", "orchestrator", "commit")));
+  progress.record({ title: "One thing", improvement: a, live: at() }), progress.record({ title: "Something else", live: at() });
+  assert.deepEqual(Object.fromEntries(page().changes.map((c: any) => [c.title, c.improvement])), { "One thing": a, "Another matter": b, "Something else": undefined });
+});
+
+test("each improvement stands under a part of Hamlet: the one it was given, or else one by its words", () => {
+  const { learning, progress, page } = fresh();
+  const given = learning.suggest("Look at the tracker", "why", false, "room"), other = learning.suggest("Ask for looks at a screen only when it can alter", "why"), asked = progress.ask("Be nicer");
+  [given, other].forEach((i) => learning.settle(i, "accepted", "orchestrator", "yes"));
+  const parts = (): object => Object.fromEntries(page().waiting.map((i: any) => [i.id, i.part]));
+  assert.deepEqual(parts(), { [given]: "room", [other]: "screens", [asked]: "hamlet" }, "what has no word of any part still has a place");
+  learning.group([other, asked], "building");
+  assert.deepEqual(parts(), { [given]: "room", [other]: "building", [asked]: "building" });
+  assert.throws(() => learning.group([given, 99], "live"), /no improvement/);
+  assert.throws(() => learning.suggest("a", "b", false, "toString"), /part is one of/);
+  assert.equal((parts() as any)[given], "room", "all or none");
+  assert.ok(page().waiting.every((i: any) => page().parts[i.part]), "each part has a name on the page");
+});
+
 test("what does not fit is refused by name", () => {
   const { progress } = fresh();
   assert.throws(() => progress.record({ title: "a", system: "x", measure: "y", problem: "z", live: "noon", improvement: 9 }), (e: Refused) => e.problems.length === 5);

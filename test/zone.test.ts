@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
+import { checkProblem, readProject } from "../src/project.ts";
 import { outside, readNow, widthOf, Zone, type Landing, type Limits, type Reading } from "../src/zone.ts";
 
 const LIMITS: Limits = { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: "SLOTS" };
@@ -291,3 +293,4 @@ test("a run's width is what it says, two for each test file, or the usual", () =
   const widths = ["env SLOTS=12 npm test -- --exclude a.test.js", "npx vitest run --maxWorkers=6", "npx vitest run a.test.js", "npx vitest run a.test.js b.test.ts", "npm test", "node --check a.js", "node --test tests/*.test.js"];
   assert.deepEqual(widths.map((w) => widthOf(w, LIMITS)), [12, 6, 2, 4, 8, 1, 8]);
 });
+

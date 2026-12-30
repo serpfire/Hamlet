@@ -101,9 +101,10 @@ decides itself, and tells you.
 | **Swarms** | Each request as a graph of tasks. Click a task to see its change, its checks and its pictures |
 | **Land queue** | What is about to land, in which batch, and what landed before |
 | **Agents** | Every session on your computer. Open one to watch it live, or stop it |
-| **Numbers** | How long each step takes, and where the time goes |
+| **Numbers** | What matters most now, how long each step takes, and where the time goes |
 | **Progress** | Whether Hamlet itself gets better at your project |
 | **Memory** | What every agent is told about your project |
+| **Guide** | Everything Hamlet can do, with a way to each. It is there when `harness.json` has [`guide`](5-settings.md) |
 | **Settings** | Pausing, how many agents work, and what Hamlet may do by itself |
 
 Press `/` or Command-K on any page to search the chat, tasks, choices, files and issues.
@@ -146,7 +147,7 @@ Who is at work, whether there is room for more, and how many tokens went where:
 <details>
 <summary>Numbers and search</summary>
 
-**Numbers** shows how long a change takes from ready to live, and how busy your computer is:
+**Numbers** opens with an audit: what matters most now, which bugs got past Hamlet, and where the time went. Below it stands how long a change takes from ready to live, and how busy your computer is:
 
 ![The Numbers page, with the usual time for small changes and the load of the computer](images/numbers.png)
 

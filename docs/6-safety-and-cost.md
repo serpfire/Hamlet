@@ -68,9 +68,10 @@ On a public repository anyone can write an issue, and an issue can hold instruct
 | Anthropic | The code and messages an agent works with | Always |
 | OpenAI | The same | Only if you use Codex |
 | GitHub | Your pushes, and what Hamlet says on issues | If your project is there |
+| GitHub | A request for Hamlet's public list of changes, once a day, and each hour after one that fails. Nothing about you or your work is in it | Unless you turn off **Tell me about new versions** on **Settings**, under **More** |
 | OpenRouter | The output of failed tests, and what the change touched | Only if you [keep a key](#paying-for-claude) named `hamlet-openrouter-api-key` |
 
-Nothing goes to the makers of Hamlet. There is no account and no tracking.
+Nothing goes to the makers of Hamlet. There is no account and no tracking. The list of changes is on GitHub and not on a site of ours, so nobody here sees who reads it.
 
 ## Paying for Claude
 

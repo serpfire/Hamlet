@@ -4,15 +4,19 @@ import type { Clock } from "./clock.ts";
 import { callHelper, helperEnded, isHelper, type HelperRules } from "./helper.ts";
 import { held, letGo } from "./hold.ts";
 import { isNone, NO_TEST, SAME, unmarked, withWords } from "./marks.ts";
+import { apartIn, apartWords, keepApart, keptFor } from "./apart.ts";
 import { aheadKey, focusFirst, NOTHING, placesOf } from "./order.ts";
 import { link, numbersIn } from "./pulls.ts";
-import { chainLengths, neverKey, unlocks, pathsOverlap, planProblems, type TaskPlan } from "./plan.ts";
+import { apartProblems, chainLengths, doneFiles, neverKey, unlocks, pathsOverlap, planProblems, type TaskPlan } from "./plan.ts";
 import { LEADS, OWNERS, PARTS } from "./rule.ts";
 import { Store, type Row } from "./store.ts";
 import type { How, Last } from "./stuck.ts";
 import { tuned, workPaused } from "./tuning.ts";
 import { isDue } from "./wakes.ts";
-import { isRelay, isSession, LEADS_SQL, named } from "./who.ts";
+import { EDITED } from "./owners-words.ts";
+import { answerTold, isRelay, isSession, LEADS_SQL, named, ownersWord } from "./who.ts";
+
+const chainKey = (task: string): string => `chain.${task}`;
 
 export type Message = Readonly<{ id: number; from: string; kind: string; body: string; replyTo: number | null }>;
 export type TurnInput = Readonly<{
@@ -153,7 +157,7 @@ export class Engine {
 
   /** A draft is a swarm that starts paused, so its graph can be read and changed first. `also` is done in the same step, or neither is. */
   createSwarm(id: string, goal: string, tasks: readonly TaskPlan[], draft = false, also: () => void = () => {}): void {
-    const problems = planProblems(tasks);
+    const problems = [...planProblems(tasks), ...apartProblems([], tasks)];
     if (problems.length > 0) throw new Refused(problems);
     this.store.tx(() => {
       if (this.store.one("select 1 from swarms where id = ?", id)) throw new Refused([`swarm ${id} already exists`]);
@@ -173,6 +177,8 @@ export class Engine {
     );
     if (t.ahead) this.store.set(aheadKey(`${swarm}/${t.key}`), t.ahead);
     if (t.never_lands && !isNone(t.never_lands)) this.store.set(neverKey(`${swarm}/${t.key}`), t.never_lands);
+    if (t.apart?.length) keepApart(this.store, `${swarm}/${t.key}`, t.apart);
+    if (t.long_chain && !isNone(t.long_chain)) this.store.set(chainKey(`${swarm}/${t.key}`), t.long_chain);
     const from = /^pull:(\d+)$/.exec(t.source ?? "")?.[1];
     link(this.store, `${swarm}/${t.key}`, [...(from ? [Number(from)] : []), ...((t.pull && numbersIn(t.pull)) || [])]);
   }
@@ -210,12 +216,18 @@ export class Engine {
   addTasks(swarm: string, added: readonly TaskPlan[]): void {
     this.store.tx(() => {
       this.needSwarm(swarm);
-      const problems = planProblems([...this.planOf(swarm), ...added]);
+      const plan = this.planOf(swarm), problems = [...planProblems([...plan, ...added]), ...apartProblems(plan, added)];
       if (problems.length > 0) throw new Refused(problems);
       added.forEach((t) => this.insertTask(swarm, t));
       added.forEach((t) => t.deps.forEach((d) => this.store.run("insert into deps (task, needs) values (?, ?)", `${swarm}/${t.key}`, `${swarm}/${d}`)));
       this.store.run("update swarms set state = 'running', hidden = null where id = ? and state = 'done'", swarm);
       this.store.event("tasks.added", swarm, { tasks: added.map((t) => t.key) });
+      // One that has begun has had its brief already. While it is checked it is not woken for this, and reads it if it has to go on.
+      for (const other of new Set(added.flatMap((t) => (t.apart ?? []).map((a) => `${swarm}/${a.with}`)))) {
+        const { state } = this.needTask(other);
+        if (state === "running" || state === "waiting") this.deliver("orchestrator", other, "note", apartWords(this.store, other));
+        else if (state === "checking") this.post(swarm, "harness", other, "note", apartWords(this.store, other), null);
+      }
       this.schedule();
     });
   }
@@ -270,7 +282,7 @@ export class Engine {
       this.store.run("delete from deps where task = ?", task);
       now.deps.forEach((d) => this.store.run("insert into deps (task, needs) values (?, ?)", task, `${row.swarm}/${d}`));
       this.store.event("task.edited", task, change);
-      if (going) this.deliver(by, task, "note", ["Your task was changed. This replaces what your brief said:",
+      if (going) this.deliver(by, task, "note", [EDITED,
         ...(plan.title ? [`Title: ${now.title}`] : []), ...(plan.brief ? [now.brief] : []),
         ...(plan.files ? [`Files you may change:\n${now.files.map((f) => `- ${f}`).join("\n")}`] : []), ...(plan.checks ? [`Checks that must pass:\n${now.checks.map((c) => `- ${c}`).join("\n")}`] : [])].join("\n\n"));
       this.schedule();
@@ -339,11 +351,13 @@ export class Engine {
   }
 
   /** The swarm's tasks in plan form, finished ones without files: nothing can clash with work already done. */
-  private planOf(swarm: string): TaskPlan[] {
+  planOf(swarm: string): TaskPlan[] {
+    const apart = apartIn(this.store, swarm), chains = keptFor(this.store, "chain", swarm);
     const deps = this.store.all("select d.task, n.key from deps d join tasks n on n.id = d.needs where n.swarm = ? order by n.key", swarm);
     return this.store.all("select * from tasks where swarm = ? and state != 'dropped' order by key", swarm).map((t) => ({
       key: t.key, title: t.title, brief: t.brief, kind: t.kind, checks: list(t.checks),
-      files: t.state === "done" ? [`.done/${t.key}`] : list(t.files),
+      files: t.state === "done" ? doneFiles(t.key) : list(t.files),
+      ...(t.state !== "done" && apart.has(t.key) ? { apart: apart.get(t.key)! } : {}), long_chain: chains.get(t.key),
       deps: deps.filter((d) => d.task === t.id).map((d) => d.key),
     }));
   }
@@ -555,17 +569,18 @@ export class Engine {
     this.store.tx(() => ids.forEach((id) => this.store.run("update messages set turn = ? where id = ? and turn is null", turn, id)));
   }
 
-  /** Keeps words for a finished task whose change cannot be touched now. They wake nobody: the queue sends it back later. */
-  keepFor(task: string, words: string): void {
-    this.post(this.needTask(task).swarm, "harness", task, "later", words, null);
+  /** Keeps words for a finished task whose change cannot be touched now. They wake nobody: the queue sends it back later. `from` wrote them. */
+  keepFor(task: string, words: string, from = "harness"): void {
+    this.post(this.needTask(task).swarm, from, task, "later", words, null);
     this.store.event("words.kept", task, {});
   }
 
-  /** Sends a finished task back to its worker with what went wrong after it was done. `free` is a turn that is no fault of its work. */
-  sendBack(task: string, why: string, free: string | null = null): void {
+  /** Sends a finished task back to its worker with what went wrong after it was done. `free` is a turn that is no fault of its work, and `from` wrote
+      what went wrong. Somebody's own words reach a worker that is at it already too, and are not lost. */
+  sendBack(task: string, why: string, free: string | null = null, from = "harness"): void {
     const row = this.needTask(task);
-    if (row.state !== "done") return;
-    if (why !== "") this.post(row.swarm, "harness", task, "note", why, null);
+    if (row.state !== "done") return void (why !== "" && from !== "harness" && this.deliver(from, task, "note", why));
+    if (why !== "") this.post(row.swarm, from, task, "note", why, null);
     this.store.run("update swarms set state = 'running', hidden = null where id = ? and state = 'done'", row.swarm);
     this.store.event("task.sent-back", task, { why });
     if (free !== null) this.store.event("turn.free", `${task}#${row.attempt}`, { why: free });
@@ -710,7 +725,7 @@ What you write here reaches nobody: use one of the two tools.` });
       if (problems.length > 0) throw new Refused(problems);
       const id = choice?.id ?? this.newDecision(task.id);
       if (!choice) this.store.run("insert into decisions (id, task, question, options, recommended, one_way, message) values (?, ?, ?, ?, ?, 1, ?)", id, task.id, question, "[]", recommended, this.post(task.swarm, isSession(by) ? by : "orchestrator", "owner", "question", question, null));
-      const held = covers.map((c) => ({ task: c, print: this.store.one("select print from commits where task = ?", c)?.print ?? null }));
+      const held = covers.map((c) => ({ task: c, print: null, core: null, ...this.store.one("select print, core from commits where task = ?", c) }));
       this.store.run("update decisions set question = ?, options = ?, recommended = ?, one_way = 1, stage = 'owner', effects = ?, checked = ?, part = ?, covers = ?, go = ? where id = ?",
         question, JSON.stringify(options), recommended, JSON.stringify(effects), checked, part, JSON.stringify(held), go ?? null, id);
       if (!choice) this.store.event("decision.asked", id, { oneWay: true, by });
@@ -761,7 +776,7 @@ What you write here reaches nobody: use one of the two tools.` });
     this.store.run("update decisions set answer = ?, by = ? where id = ?", answer, by, id);
     this.store.event("decision.answered", id, { answer, by });
     if (row.answer === answer) return;
-    const words = `${row.question}\nAnswer: ${answer}${by !== "owner" && !isRelay(by) && by !== "rule" && row.why ? `\nWhy: ${row.why}` : ""}`;
+    const words = `${row.question}\nAnswer: ${ownersWord(by) ? answerTold(answer) : answer}${by !== "owner" && !isRelay(by) && by !== "rule" && row.why ? `\nWhy: ${row.why}` : ""}`;
     // What the orchestrator asked for itself comes back to it. Its task's agent did not ask, and may be long done.
     if (row.sender === "orchestrator" || isSession(row.sender)) {
       this.post(row.swarm, by, "orchestrator", "answer", words, row.message);
@@ -780,7 +795,7 @@ What you write here reaches nobody: use one of the two tools.` });
     // What freed the first work from proving itself was not said of this, which is meant to change something.
     const plan: TaskPlan = {
       key: `redo-${n}`, title: `Change ${task.title} to the new answer`, kind: "redo", files, checks: list(task.checks), deps: [],
-      brief: withWords(unmarked(task.brief, [SAME, NO_TEST]), `This was built on "${decision.answer}". ${told(by)} has changed the answer.\n${decision.question}\nAnswer: ${answer}`),
+      brief: withWords(unmarked(task.brief, [SAME, NO_TEST]), `This was built on "${decision.answer}". ${told(by)} has changed the answer.\n${decision.question}\nAnswer: ${ownersWord(by) ? answerTold(answer) : answer}`),
     };
     this.insertTask(task.swarm, plan);
     // Nothing waits on a redo yet, so waiting on whatever shares its files cannot make a loop.
@@ -809,10 +824,11 @@ What you write here reaches nobody: use one of the two tools.` });
       // of builders, who stand still until they have their answer. None begins during a hold.
       const talking = held(this.store) || this.store.one("select 1 from effects where kind = 'chat' and state = 'started'") !== undefined;
       // Its tests go one at a time too, as they did inside its turns, so that they never take more of the machine.
-      const testing = this.store.one("select 1 from effects where kind = 'test' and state = 'started'") !== undefined;
+      // So do long looks at the live app, and the steps there.
+      const alone = this.store.all("select distinct kind from effects where kind in ('test', 'look', 'live') and state = 'started'").map((e) => e.kind);
       const found = this.store.all(`select e.*, a.provider from effects e left join attempts a on a.id = e.ref where e.state = 'pending'
         order by case when e.kind != 'chat' then 2 when coalesce(json_extract(e.data, '$.by'), '') = 'owner' then 0 when ${OF_BUILDER} then ? else 2 end, e.rowid`, !talking && this.othersTurn() ? 3 : 1)
-        .find((e) => !(e.kind === "chat" && talking) && !(e.kind === "test" && testing) && !this.uses(e).some((p) => out.has(p)));
+        .find((e) => !(e.kind === "chat" && talking) && !alone.includes(e.kind) && !this.uses(e).some((p) => out.has(p)));
       if (!found) return undefined;
       const row = found.kind === "chat" ? this.withDue(found) : found;
       this.begunOn.set(row.key, new Map(this.uses(row).map((p) => [p, this.store.plan(p)])));
@@ -845,10 +861,10 @@ What you write here reaches nobody: use one of the two tools.` });
     const a = this.store.one("select a.*, t.swarm, t.title, t.brief, t.files, t.checks from attempts a join tasks t on t.id = a.task where a.id = ?", effect.ref)!;
     const inherited = this.store.all("select d.needs, a.note from deps d join tasks t on t.id = d.needs join attempts a on a.task = t.id and a.n = t.attempt where d.task = ? order by d.needs", a.task);
     const results = inherited.map((r) => `- ${r.needs}: ${r.note}`).join("\n");
-    const turn = JSON.parse(effect.data).turn ?? 0;
+    const turn = JSON.parse(effect.data).turn ?? 0, beside = apartWords(this.store, a.task);
     return {
       key: effect.key, attempt: a.id, task: a.task, swarm: a.swarm, provider: a.provider, turn, first: turn === 1, resumed: effect.starts > 1,
-      title: a.title, brief: results === "" ? a.brief : `${a.brief}\n\nResults this builds on:\n${results}`, files: list(a.files), checks: list(a.checks),
+      title: a.title, brief: [a.brief, ...(beside === "" ? [] : [beside]), ...(results === "" ? [] : [`Results this builds on:\n${results}`])].join("\n\n"), files: list(a.files), checks: list(a.checks),
       messages: this.store.all("select * from messages where turn = ? order by id", effect.key)
         .map(asMessage),
     };

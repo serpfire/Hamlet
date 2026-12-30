@@ -145,10 +145,10 @@ test("changing an answer after the work is done files follow-up work", async () 
   const turn = async (i: TurnInput): Promise<TurnResult> => (i.first && i.task === "s/a" ? (e.ask("s/a", `tabs?${HEAD}${NO_TEST} so says its builder`, ["tabs", "list"], "tabs"), { outcome: "waiting", summary: "" }) : done);
   const runner = new Runner(e, { turn, check: pass }, lead(e, (d) => d.decision && e.settleChoice(d.decision, "tabs", "as elsewhere")));
   await runner.untilIdle();
-  e.answer("s/a?1", "list");
+  e.answer("s/a?1", "> list");
   await runner.untilIdle();
   assert.equal(state(e, "s/redo-1"), "done");
-  assert.match(e.store.one("select brief from tasks where key = 'redo-1'")!.brief, /^Do a\.\n\nThis was built on[^]*Answer: list\n\n# From the planner\n\nOut of scope: b$/, "what freed the first work from proving itself does not free this one");
+  assert.match(e.store.one("select brief from tasks where key = 'redo-1'")!.brief, /^Do a\.\n\nThis was built on[^]*Answer: > list\n\n# From the planner\n\nOut of scope: b$/, "what freed the first work from proving itself does not free this one");
 });
 
 test("a finished screen waits for the owner's look without holding a place, and goes on when nothing on it is open", async () => {

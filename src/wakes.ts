@@ -34,7 +34,7 @@ export const WAKE_ON = Object.keys(EVENTS) as readonly On[];
 const ofTask = (on: On): boolean => on !== "main-red";
 
 /** Steps of a task, and not what an agent said, which tool it used or who pressed for it. */
-export const STEP = "type not like 'worker.%' and type not like 'memory.%' and type not like 'wake.%' and type not like 'message.%' and type != 'act.done'";
+export const STEP = "type not like 'worker.%' and type not like 'memory.%' and type not like 'wake.%' and type not like 'message.%' and type not in ('act.done', 'owner.wrote')";
 /** A reminder that is set again while nothing changed comes at least twice as late as the last one, up to this. */
 const LONGEST_GAP_MS = 12 * 3_600_000;
 /** From this many times on it is listed as stuck. */

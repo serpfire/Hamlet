@@ -1,9 +1,10 @@
-// What a plan must hold before a builder gets it. Five rules for the plan, and three that act on what comes of it. No rule
-// can keep work from starting: one that cannot be judged lets it go, and so does one that has said the same thing twice.
+// What a plan must hold before a builder gets it. Six rules for the plan, and five that act on what comes of it. No rule can
+// keep work from starting: one that cannot be judged lets it go, and so does one that has said the same thing twice.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Refused, type Engine } from "./engine.ts";
 import { cleanEnv, guarded, run } from "./exec.ts";
+import { HARD, hardProblem, hardWords, NO_HARD } from "./hard.ts";
 import { HEAD, isNone, NO_TEST, SAME, under, unmarked, withoutLists } from "./marks.ts";
 import { at } from "./measure.ts";
 import { pathsIn, pathsOverlap, type TaskPlan, unlocks } from "./plan.ts";
@@ -12,7 +13,7 @@ import { testCommand } from "./proofs.ts";
 import type { Repo } from "./repo.ts";
 import type { Row, Store } from "./store.ts";
 
-export const PLAN_RULES = ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near"] as const;
+export const PLAN_RULES = ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen"] as const;
 export type PlanRule = (typeof PLAN_RULES)[number];
 /** Whether a rule is set up in this project and nobody has switched it off. */
 export const ruleOn = (project: Pick<Project, "planning">, store: Store, rule: PlanRule): boolean => Boolean(project.planning?.[rule]) && store.setting(`planning.off.${rule}`) === null;
@@ -45,10 +46,10 @@ export const SAME_BEHAVIOR = "only for work that is meant to change nothing that
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 const said = (text: unknown): text is string => typeof text === "string" && text.trim() !== "";
 const lines = (all: readonly string[]): string => all.map((l) => `- ${oneLine(l)}`).join("\n");
-type Lists = Pick<TaskPlan, "used_by" | "unverified" | "cases" | "out_of_scope" | "untested" | "same_behavior">;
+type Lists = Pick<TaskPlan, "used_by" | "unverified" | "cases" | "out_of_scope" | "untested" | "same_behavior" | "hard">;
 /** What each list is called in a brief. The first words are what it is found by when a task is changed. */
 const CALLED: Readonly<Record<keyof Lists, readonly string[]>> = {
-  used_by: ["What else uses the part you change.", "A search found nothing else"], unverified: ["Not verified."], cases: [CASES], out_of_scope: [SCOPE], untested: [NO_TEST], same_behavior: [SAME],
+  used_by: ["What else uses the part you change.", "A search found nothing else"], unverified: ["Not verified."], cases: [CASES], out_of_scope: [SCOPE], untested: [NO_TEST], same_behavior: [SAME], hard: [HARD, NO_HARD],
 };
 /** A reason that is given, and not only filled in. */
 const reason = (text: unknown): text is string => said(text) && !isNone(text);
@@ -62,13 +63,15 @@ const listed = (t: Lists): string[] => {
     ...(full(t.used_by) ? [`${CALLED.used_by[0]} Keep it working:\n${lines(t.used_by)}`] : given(t.used_by) ? [`${CALLED.used_by[1]} that uses the part you change.`] : []),
     ...(full(t.unverified) ? [`${CALLED.unverified[0]} Look each one up in the code before you build on it:\n${lines(t.unverified)}`] : []),
     ...(full(t.cases) ? [`${CASES} Each needs a test that fails without your change, or one that is there already and covers it:\n${lines(t.cases)}`] : []),
+    // One that is not in order is left out, since nobody could meet what it asks.
+    ...(full(t.hard) && hardProblem(t.hard) === null ? [hardWords(t.hard)] : []),
     ...(reason(t.untested) ? [`${CALLED.untested[0]} ${oneLine(t.untested)}`] : []),
   ];
 };
 /** A task with its lists in its brief, once each also when the brief was copied from another with lists under it, where builders, reviewers and second readers all see them. */
 const withLists = (t: TaskPlan): TaskPlan => {
-  const { used_by, unverified, cases, out_of_scope, untested, same_behavior, ...plain } = t;
-  return { ...plain, brief: newBrief(t.brief, undefined, { used_by, unverified, cases, out_of_scope, untested, same_behavior }) };
+  const { used_by, unverified, cases, out_of_scope, untested, same_behavior, hard, ...plain } = t;
+  return { ...plain, brief: newBrief(t.brief, undefined, { used_by, unverified, cases, out_of_scope, untested, same_behavior, hard }) };
 };
 
 /** The brief of a task that is changed. It keeps each list it had, unless a new one is given in its place. */
@@ -79,7 +82,7 @@ export function newBrief(old: string, brief: string | undefined, lists: Lists): 
 }
 
 /** A task that a builder proposes. Only the orchestrator can say that work is meant to change nothing or draws nothing, or a builder could free its own work from having to prove itself. Nor can it say what kind of work it is, since a pull request is free too. */
-export const asProposed = ({ same_behavior: _, kind: __, draws_nothing: ___, ahead: ____, never_lands: _____, pull: ______, source: _______, ...t }: TaskPlan): TaskPlan =>
+export const asProposed = ({ same_behavior: _, kind: __, draws_nothing: ___, ahead: ____, never_lands: _____, pull: ______, source: _______, apart: ________, long_chain: _________, ...t }: TaskPlan): TaskPlan =>
   (typeof t.brief === "string" ? { ...t, brief: unmarked(t.brief, [SAME]) } : t);
 
 /** Whether a brief says that this file goes away or gets another name, so that no check can run it any more. */
@@ -98,6 +101,8 @@ function caseless(tasks: readonly TaskPlan[]): string[] {
     return good ? [] : [`${t.key}: cases needs two to four cases that its tests must prove, each in one plain sentence of at most ${LONG} characters: what is done or given, and what must come of it`];
   });
 }
+
+const softened = (tasks: readonly TaskPlan[]): string[] => tasks.filter(provable).flatMap((t) => { const wrong = hardProblem(t.hard); return wrong === null ? [] : [`${t.key}: ${wrong}`]; });
 
 const scopeless = (tasks: readonly TaskPlan[]): string[] => tasks.filter((t) => !said(t.out_of_scope) || oneLine(t.out_of_scope).length > LONG)
   .map((t) => `${t.key}: out_of_scope needs one line of at most ${LONG} characters: ${OUT_OF_SCOPE}`);
@@ -137,7 +142,7 @@ export class Planning {
       is the one they join, whose other tasks may make files that these name. */
   async take(tasks: readonly TaskPlan[], by: string, swarm: string | null = null): Promise<TaskPlan[]> {
     const others = swarm === null ? [] : this.store.all("select files from tasks where swarm = ? and state != 'dropped'", swarm).flatMap((t) => JSON.parse(t.files) as string[]);
-    const wrong = [...(this.on("lists") ? await this.unlisted(tasks, others) : []), ...(this.on("cases") ? caseless(tasks) : []), ...(this.on("scope") ? scopeless(tasks) : []), ...(this.on("bites") ? unreasoned(tasks) : []), ...(await this.untested(tasks))];
+    const wrong = [...(this.on("lists") ? await this.unlisted(tasks, others) : []), ...(this.on("cases") ? caseless(tasks) : []), ...(this.on("hard") ? softened(tasks) : []), ...(this.on("scope") ? scopeless(tasks) : []), ...(this.on("bites") ? unreasoned(tasks) : []), ...(await this.untested(tasks))];
     this.refuse(wrong, by, tasks);
     return tasks.map(withLists);
   }

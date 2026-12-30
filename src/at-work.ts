@@ -65,7 +65,7 @@ export function deed(call: string): string {
   if (/ask_lead|blocked|decide/.test(tool)) return "Asking Hamlet something";
   if (/need_files/.test(tool)) return "Asking for more files to change";
   if (/^(Edit|Write|NotebookEdit)$/.test(tool) || (tool === "Bash" && /\bsed -i|\bgit (add|apply|cherry-pick|checkout)\b|<<|\btee\b/.test(call))) return "Changing code";
-  if (/^(Read|Grep|Glob|WebFetch|WebSearch)$/.test(tool) || tool === "Bash" || /look_up|recall|read_/.test(tool)) return "Reading code";
+  if (/^(Read|Grep|Glob|WebFetch|WebSearch)$/.test(tool) || tool === "Bash" || /look_up|recall|read_|__ctx_/.test(tool)) return "Reading code";
   return "Working";
 }
 

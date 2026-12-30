@@ -35,6 +35,8 @@ const named = (args: readonly string[]): boolean =>
 if (import.meta.main) {
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
-  if (wholeSuite(String(JSON.parse(input).tool_input?.command ?? "")))
+  // Bash gives one command. context-mode's tools give code, or a list of commands.
+  const { command, code, commands } = JSON.parse(input).tool_input ?? {};
+  if ([command, code, ...(Array.isArray(commands) ? commands.map((c) => c?.command) : [])].some((c) => wholeSuite(String(c ?? ""))))
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: WHY } }));
 }

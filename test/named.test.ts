@@ -65,8 +65,8 @@ test("words of a session, the harness, an agent, a quote, a file or the page nev
   turn("owner", "see this", {}, "see this [attached file \"take PR 26\"]");
   await assert.rejects(take("26"), /does not name/, "the turn's own text holds more than the owner wrote");
   turn("owner", await h.sources.ask("pull", ["26"]));
-  await assert.rejects(take("26"), /does not name/, "the page's line holds the words of pull requests");
-  await assert.rejects(take("27"), /does not name/);
+  await assert.rejects(take("26"), /not answering a message of [Tt]he owner's/, "the page's line holds the words of pull requests");
+  await assert.rejects(take("27"), /not answering a message of [Tt]he owner's/);
   // A turn that brings a test's result back keeps whose it was, and not the line.
   store.run("update effects set data = json_remove(data, '$.line') where state = 'started' and kind = 'chat'");
   await assert.rejects(take("26"), /not answering/);

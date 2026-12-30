@@ -8,6 +8,7 @@ import { callTool, makeTools, toolList } from "../src/control.ts";
 import { Engine } from "../src/engine.ts";
 import type { Learning } from "../src/learn.ts";
 import { PlanReader } from "../src/plan-reader.ts";
+import { asked } from "../src/hard.ts";
 import { HEAD, SAME, withoutLists } from "../src/marks.ts";
 import { newBrief, Planning } from "../src/planning.ts";
 import type { Plans } from "../src/plans.ts";
@@ -191,7 +192,28 @@ test("each rule has a switch of its own, and without the setting nothing changes
   await plain.call("create_swarm", bad);
   assert.equal(await plain.call("quick_change", { ask: "Fix it" }), "quick-1/change");
   assert.equal(toolList(plain.tools).some((x: any) => x.name === "plan_rules"), false);
-  for (const odd of [{ reader: { provider: "claude" } }, { base: "yes" }, { bites: "yes" }]) assert.throws(() => rig(t, odd), /planning has tests/);
+  for (const odd of [{ reader: { provider: "claude" } }, { base: "yes" }, { bites: "yes" }, { hard: "yes" }, { seen: 1 }]) assert.throws(() => rig(t, odd), /planning has tests/);
+});
+
+test("a plan names the hard cases that apply, or none with a reason, and a change of the task keeps them", async (t) => {
+  const r = rig(t, { hard: true }), swarm = (id: string, hard: unknown, more: object = {}) => r.call("create_swarm", { id, goal: "g", tasks: [{ ...task("a"), ...more, hard }] });
+  // The same words are let through the third time, so what was refused is forgotten between them.
+  let n = 0;
+  for (const [bad, why] of [[undefined, /hard needs one to three lines/], [[], /hard needs one to three/], [["a very large site"], /begins with part:, large: or many:/], [["part: a", "part: b"], /names each kind once/], [["none:"], /begins with part:/], [["none: x", "part: y"], /begins with part:/], [[`part: ${"x".repeat(300)}`], /at most 240/]] as const) (r.store.run("delete from events where type = 'planning.refused'"), await assert.rejects(swarm(`bad-${n += 1}`, bad), why, String(bad)));
+  await swarm("s", ["part: the save fails halfway, and nothing is doubled", "large: 2 million rows"]);
+  const brief = (id: string): string => r.store.one("select brief from tasks where id = ?", id)!.brief;
+  assert.match(brief("s/a"), /Hard cases to try before review\.[^\n]*tried tool, before you stop:\n- part: the save fails halfway, and nothing is doubled\n- large: 2 million rows/);
+  await swarm("w", undefined, { files: ["docs/x.md"] });
+  await swarm("q", ["none: it only moves a word"]);
+  assert.match(brief("q/a"), /No hard case applies: it only moves a word/);
+  await r.call("edit_task", { task: "s/a", brief: "Do it better." });
+  assert.match(brief("s/a"), /^Do it better\.[\s\S]*- large: 2 million rows/);
+  for (const bad of [["none"], ["Large: 50k rows"]]) await assert.rejects(r.call("edit_task", { task: "s/a", hard: bad }), /begins with part:/);
+  assert.doesNotMatch(newBrief("Do it.", undefined, { hard: ["Large: 50k rows"] }), /Hard cases to try/, "one that nobody could meet is not asked, also when it was let through");
+  await r.call("edit_task", { task: "s/a", hard: ["part:it stops halfway"] });
+  assert.deepEqual(asked(brief("s/a")), ["part"], "with no space after its colon too");
+  await r.call("edit_task", { task: "s/a", hard: ["many: two teams"] });
+  assert.deepEqual([asked(brief("s/a")), asked(brief("q/a")), asked("Hard cases to try before review.\n- part: x")], [["many"], [], []], "only the planner's own part counts");
 });
 
 test("work a builder proposes is held to the same rules", async (t) => {

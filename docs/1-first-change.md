@@ -48,9 +48,11 @@ until you press Control-C there.
 
 ## Ask for something
 
-Write in the box at the bottom, and press **Send**:
+A card above the box leads you through your first change, in four steps. The words are in the box already, so press **Send**:
 
-> Make the main heading of the page green.
+> Turn this page into the front page of a small bakery, with a menu of six things and their prices. Ask me what I think of the look.
+
+**Skip** closes the card. **Guide**, in the row at the top, opens it again and lists everything else Hamlet can do. If Claude is not signed in yet, the card says how.
 
 ![The Today page: what needs you on the left, the chat in the middle, and what is going on at the right](images/today-building.png)
 
@@ -63,13 +65,17 @@ Write in the box at the bottom, and press **Send**:
 You will see it move from *Being built* to *Being checked*, *Being reviewed* and *In line to land*. When it is done it stands under **Shipped**.
 Press **what changed** there to read the change.
 
-That took between one and nine minutes when we tried it. Most of the longer time was a busy computer: Hamlet waits when your computer has no room.
+When we tried it, the page could be looked at 40 seconds after **Send**, and it landed 40 seconds after the last answer. It takes longer on a busy computer: Hamlet waits when your
+computer has no room.
+
+It lands only once you have had your say on it. All four steps together, with the larger change below built too, used about 2 million tokens of a plan, most of them read again from a cache.
+By [API key](6-safety-and-cost.md#paying-for-claude) that is about $1.50.
 
 <details>
 <summary>What just happened</summary>
 
 1. The orchestrator read the project and started one task.
-2. An agent got a copy of the code of its own, changed one line, and looked at the page in Chrome at several sizes.
+2. An agent got a copy of the code of its own, built the page, and looked at the page in Chrome at several sizes.
 3. The project's checks ran, and a second agent reviewed the change.
 4. The land queue tested it once more on top of the newest main, and pushed it.
 
@@ -79,7 +85,7 @@ The practice project is in `~/Hamlet/practice`. Its "GitHub" is a folder beside 
 
 ## Now something larger
 
-> Turn this into a small site for a bakery. A menu page with six items and prices, an opening hours section on the home page, and a footer with a link to both on every page. Show me the plan first.
+> Add a page to order a cake, opening hours on the front page, and a footer with links on both. Show me the plan first.
 
 "Show me the plan first" makes Hamlet stop before it builds. Open **Swarms** to see the plan, and press **Start it** when you like it.
 

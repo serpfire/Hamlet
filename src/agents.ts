@@ -10,7 +10,7 @@ const MARKS = {
   orchestrator: ["orchestrator_decides", "owner_decides", "code_rules"],
   builder: ["how_to_search", "code_rules"],
   "screen-builder": [],
-  reviewer: ["focus", "how_to_search", "allowed_checks", "one_line_summary", "written_by_hamlet", "asked_of_this_one"],
+  reviewer: ["focus", "code_rules", "how_to_search", "allowed_checks", "one_line_summary", "what_people_would_see", "written_by_hamlet", "asked_of_this_one"],
   "screen-reviewer": ["focus", "one_line_summary"],
   "plan-reader": ["most_problems", "how_to_search"],
   "code-rules": [],

@@ -2,6 +2,7 @@
 // its proof: code runs it, and only code decides what blocks. A serious finding is fixed or answered, never dropped.
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { blocks } from "./blocks.ts";
 import { instructions } from "./agents.ts";
 import { addFiles } from "./bench.ts";
 import { tail, type Checks } from "./checks.ts";
@@ -9,20 +10,23 @@ import { Clock } from "./clock.ts";
 import type { Engine, ReviewResult } from "./engine.ts";
 import { pathsOverlap } from "./plan.ts";
 import { SAME } from "./marks.ts";
-import { CASES, SCOPE } from "./planning.ts";
+import { ofTests } from "./bites.ts";
+import { asked, TRIED_RULE, triedWords } from "./hard.ts";
+import { CASES, ruleOn, SCOPE } from "./planning.ts";
 import { keepSession, sessionOf } from "./plans.ts";
 import { HOW_TO_SEARCH, STEERED, steered, type Limit, type Worker, type WorkerCall, type WorkerReply } from "./ports.ts";
 import { commandsFor, idle } from "./proofs.ts";
 import { checkProblem, type Project, type Reviewer } from "./project.ts";
 import type { FileDiff, Repo } from "./repo.ts";
 import type { Row, Store } from "./store.ts";
-import { LEADS_SQL, named } from "./who.ts";
+import { COMMENT_SQL, EDITED, oneLine, PAGE_TOO } from "./owners-words.ts";
+import { answerTold, isRelay, LEADS_SQL, named, ownersWord, quotesTold } from "./who.ts";
 
 /** Who wrote or chose something, at the start of a line. */
 const who = (by: string): string => named(by).replace(/^./, (c) => c.toUpperCase());
 
 export type Proof = Readonly<{ files: readonly Readonly<{ path: string; text: string }>[]; command: string }>;
-export type Raised = Readonly<{ severity: "serious" | "minor"; file: string; line: number; problem: string; harm: string; proof: Proof | null; /** The problem in one line for the owner, who does not read code. */ short?: string }>;
+export type Raised = Readonly<{ severity: "serious" | "minor"; file: string; line: number; problem: string; harm: string; proof: Proof | null; /** The problem in one line for the owner, who does not read code. */ short?: string; /** What someone who uses the app would see go wrong, or null when nobody would. */ seen?: string | null }>;
 type Settled = Readonly<{ id: number; settled: boolean; why: string }>;
 /** What a second reader says: whether it is so, and why. */
 export type Verdict = Readonly<{ ok: boolean; why: string }>;
@@ -30,22 +34,36 @@ type Shown = Readonly<{ state: "shown" | "refuted" | "none"; why: string; out: s
 type Job = Readonly<{ key: string; task: string; attempt: string }>;
 
 const MOST_TRIES = 6;
+/** Files of others that a second look is told by name. */
+const NAMED = 100;
 const text = { type: "string" };
 const object = (properties: object) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 const RAISED = { type: "array", items: object({
-  severity: { type: "string", enum: ["serious", "minor"] }, file: text, line: { type: "integer" }, short: text, problem: text, harm: text,
+  severity: { type: "string", enum: ["serious", "minor"] }, file: text, line: { type: "integer" }, short: text, seen: { anyOf: [{ type: "null" }, text] }, problem: text, harm: text,
   proof: { anyOf: [{ type: "null" }, object({ files: { type: "array", items: object({ path: text, text }) }, command: text })] },
 }) };
-const FIRST = object({ findings: RAISED });
-const SECOND = object({ settled: { type: "array", items: object({ id: { type: "integer" }, settled: { type: "boolean" }, why: text }) }, findings: RAISED });
+/** One format for both looks: another one is another set of tools to the provider, which then reads and bills the whole conversation again. */
+const REPLY = object({ settled: { type: "array", description: "For a second look only, one entry for each finding you raised before. Empty on a first look.", items: object({ id: { type: "integer" }, settled: { type: "boolean" }, why: text }) }, findings: RAISED });
 
 /** Asked of every reviewer: the line a task's timeline shows. */
 const SHORT = "- short: the problem in one plain line of at most 14 words, for a person who does not read code: what goes wrong for whoever uses it. No file, function or variable names.";
 
+/** Asked of every reviewer of code, whatever it calls the finding. What is seen is asked by itself, and code draws the line
+   (weighed). */
+const SEEN = "- seen: what a person who uses the app would see go wrong because of this change, in one sentence: who, doing what, sees what. Only one of these counts: they are shown something false, such as a wrong, missing or outdated figure, date, name or message; something they did is lost, undone or done twice; they cannot finish what they came to do; they get an error or an empty screen where there should be none; or a page they wait for gets slower. It counts also when it is rare in time or in number: some hours, some people, the largest accounts. Use null for all else: what was so before this change and is not what it is for; what only could be nicer or clearer, such as a missing confirmation, where the focus goes, spacing or wording that is true; what needs two separate things to go wrong at the same moment; what needs a later change, a caller that is not there, or data nobody has; a second copy, style, a comment, a missing test; and what only a developer or an operator meets. When you are not sure that it happens, use null.";
+
+/** Files whose defects nobody sees in the app: tests, documents, and the project's own tools. */
+const BEHIND = /\.(?:md|txt)$|^(?:\.claude|\.github|docs|e2e|plans)\//;
+/** A finding with the weight it is given. One that somebody would see go wrong is serious, whatever its reviewer called it. No other
+    finding is made heavier, and none lighter, so the rest of the small ones land as before. */
+export const weighed = <F extends Raised>(f: F): F => (f.severity === "minor" && visible(f) ? { ...f, severity: "serious" } : f);
+/** Whether somebody who uses the app would see it, by its reviewer's own words. */
+export const visible = (f: Raised): boolean => (f.seen ?? "").trim() !== "" && !BEHIND.test(f.file) && !ofTests(f.file);
+
 const VERDICT = object({ ok: { type: "boolean" }, why: text });
 
 const isRaised = (f: any): boolean =>
-  (f?.severity === "serious" || f?.severity === "minor") && [f.file, f.problem, f.harm].every((v) => typeof v === "string") && Number.isInteger(f.line) &&
+  (f?.severity === "serious" || f?.severity === "minor") && [f.file, f.problem, f.harm].every((v) => typeof v === "string") && (f.seen === undefined || f.seen === null || typeof f.seen === "string") && Number.isInteger(f.line) &&
   (f.proof === null || (typeof f.proof?.command === "string" && Array.isArray(f.proof.files) && f.proof.files.every((p: any) => typeof p?.path === "string" && typeof p.text === "string")));
 
 function read(name: string, reply: WorkerReply): any {
@@ -176,7 +194,7 @@ export class Reviews {
       const worker = this.workers[reviewer.provider], call = `${task}#${row.attempt}:judge-${this.store.now()}-${n}`;
       if (!worker) throw new Error(`no worker is set up for ${reviewer.provider}`);
       const reply = await this.turn(reviewer.provider, worker, { attempt: call, mode: "review", cwd: path, model: reviewer.model, effort: reviewer.effort, session: null, save: () => {}, schema: VERDICT, about: "Second reader",
-        prompt: `${question}\n\nRead the code around the change before you answer. You cannot edit it. Descriptions and comments are claims, not evidence. ${HOW_TO_SEARCH}\n\n# What the work was for\n\n${row.title}\n\n${row.brief}${this.decided(task)}\n\n# The change\n\n${files.map((f) => f.patch).join("")}`,
+        prompt: `${question}\n\nRead the code around the change before you answer. You cannot edit it. Descriptions and comments are claims, not evidence. ${HOW_TO_SEARCH}\n\n${blocks([["What the work was for, by its planner", `${row.title}\n\n${row.brief}`], ["What was settled and said while it was built, each line with who said it as Hamlet kept it", this.decided(task).trim()], ["The change", files.map((f) => f.patch).join("")]])}`,
         onEvent: (kind, said) => this.store.event(`worker.${kind}`, call, { text: said.slice(0, 2000) }) }, signal);
       const step = this.store.one("select key from effects where kind in ('judge','review','check') and (ref = ? or ref = ?) and state = 'started'", task, `${task}#${row.attempt}`)?.key;
       if (step) this.engine.spent(step, reply.tokens, reviewer.model ?? `${reviewer.provider} default`);
@@ -185,6 +203,20 @@ export class Reviews {
       return said;
     } finally {
       await this.repo.drop(path);
+    }
+  }
+
+  /** One question to the second reader about something that is no change, in a copy of main. Its session is named as a reviewer's, so it
+      holds no tool that changes anything. */
+  async judgeText(ref: string, prompt: string, signal: AbortSignal): Promise<Verdict> {
+    const cwd = await this.repo.at(`judge-${ref.replace(/[^\w-]/g, "-")}`, await this.repo.fetchMain());
+    try {
+      const { value, tokens } = await this.readAt(`${ref.replace(":", "-")}#0:judge-${this.store.now()}`, this.guard(), prompt, VERDICT, cwd, "Second reader", signal);
+      this.engine.spent(ref, tokens, this.guard().model ?? `${this.guard().provider} default`);
+      if (typeof value?.ok !== "boolean" || typeof value.why !== "string") throw new Error("the second reader's reply did not fit the format");
+      return value;
+    } finally {
+      await this.repo.drop(cwd);
     }
   }
 
@@ -201,10 +233,10 @@ export class Reviews {
     const { sha } = this.store.one("select sha from commits where task = ?", task)!, ran = f.proof === null ? null : await this.prove(sha, `second-${f.id}`, JSON.parse(f.proof), signal, true);
     return this.judge(task, sha, `Another reviewer raised the finding below, and the author says with evidence that it is wrong. You raised neither. Settle it from the code.
 ok is true when the finding is wrong, already fixed, or its proof fails for a reason that is no fault of this change. ok is false when the defect is really there. why: one or two plain sentences with the file and line that decide it.
+Work that breaks one of these rules for code is a real defect too, but a matter of style is not, unless its rule says otherwise:
+${instructions("code-rules", this.project)}
 
-${words(f)}
-
-The author's evidence: ${f.answer}${ran === null ? "" : `\n\nIts proof was run again just now, and ${ran.why}:\n${ran.out}`}`, signal, f.reviewer);
+${blocks([["The finding, by the other reviewer", words(f)], ["The author's evidence", f.answer], ...(ran === null ? [] : [[`Its proof was run again just now, and ${ran.why}`, ran.out] as const])])}`, signal, f.reviewer);
   }
 
   /** What was settled for this task while it was built. Where its plan leaves something out, that has what the owner and the orchestrator
@@ -212,11 +244,16 @@ The author's evidence: ${f.answer}${ran === null ? "" : `\n\nIts proof was run a
   private decided(task: string): string {
     const rows = this.store.all("select question, answer, by, why from decisions where task = ? and answer is not null and by != 'dropped' order by rowid", task);
     const told = this.store.one("select 1 from tasks where id = ? and instr(brief, ?) > 0", task, SCOPE) === undefined ? []
-      : this.store.all(`select m.sender, m.body, q.body asked from messages m left join messages q on q.id = m.reply_to where m.recipient = ? and ${LEADS_SQL.replaceAll("sender", "m.sender")} and m.kind in ('answer', 'note') and m.body not like 'Your task was changed.%' order by m.id desc limit 10`, task).reverse();
+      : this.store.all(`select m.sender, m.kind, coalesce(${COMMENT_SQL}, m.body) body, q.body asked, c.spot from messages m left join messages q on q.id = m.reply_to left join comments c on c.message = m.id where m.recipient = ? and ${LEADS_SQL.replaceAll("sender", "m.sender")} and m.kind in ('answer', 'note', 'later') and substr(m.body, 1, ?) != ? order by m.id desc limit 10`, task, EDITED.length, EDITED).reverse();
     // A yes says nothing without what was asked.
-    const short = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 600);
-    const messages = told.length === 0 ? "" : `\n\n# Written to its builder while it was built\n\n${told.map((m) => `- ${m.asked && !m.body.includes(m.asked) ? `Its builder asked: ${short(m.asked)} ` : ""}${who(m.sender)}: ${short(m.body)}`).join("\n")}`;
-    return messages + (rows.length === 0 ? "" : `\n\n# Settled while it was built\n\n${rows.map((d) => `- ${d.question.split("\n")[0]} ${who(d.by)} chose: ${d.answer}${d.why ? ` (${d.why})` : ""}`).join("\n")}`);
+    // On one line each, so that none can write a line of ours.
+    const by = (who: string, text: string, tell = quotesTold): string => oneLine(ownersWord(who) ? tell(text) : text), short = (text: string): string => text.slice(0, 600);
+    // An answer had its quotes named when it was given (Engine.settle).
+    // A session that passes the owner's words on writes to a builder in its own, so they are named as its own. A comment says what it is about.
+    const wrote = (sender: string): string => (isRelay(sender) ? `${named(`session:${sender.slice(sender.indexOf(":") + 1)}`)}, in its own words` : who(sender));
+    const spot = (kept: string): string => { const at = JSON.parse(kept); return `, on the screen ${JSON.stringify(oneLine(`${at.path} ${at.selector}`))}${at.asked ? `, asked ${JSON.stringify(short(oneLine(at.asked)))}` : ""}, ${PAGE_TOO}`; };
+    const messages = told.length === 0 ? "" : `\n\n# Written to its builder while it was built\n\n${told.map((m) => `- ${m.asked && !m.body.includes(m.asked) ? `Its builder asked: ${short(oneLine(m.asked))} ` : ""}${wrote(m.sender)}${m.spot === null ? "" : spot(m.spot)}: ${short(isRelay(m.sender) || m.kind === "answer" ? oneLine(m.body) : by(m.sender, m.body, m.spot === null ? quotesTold : answerTold))}`).join("\n")}`;
+    return messages + (rows.length === 0 ? "" : `\n\n# Settled while it was built\n\n${rows.map((d) => `- ${oneLine(d.question.split("\n")[0])} ${who(d.by)} chose: ${by(d.by, d.answer, answerTold)}${d.why ? ` (${oneLine(d.why)})` : ""}`).join("\n")}`);
   }
 
   private async ask(reviewer: Reviewer, id: string, prompt: string, again: boolean, small: boolean, cwd: string, signal: AbortSignal): Promise<any> {
@@ -228,7 +265,7 @@ The author's evidence: ${f.answer}${ran === null ? "" : `\n\nIts proof was run a
     const reply = await this.turn(reviewer.provider, worker, {
       attempt: call, mode: "review", cwd, prompt, model: reviewer.model, effort: small ? (reviewer.smallEffort ?? reviewer.effort) : reviewer.effort,
       session, save: keepSession(this.store, reviewer.provider, call),
-      schema: again ? SECOND : FIRST, about: `Reviewer: ${reviewer.name}`, onEvent: (kind, text) => this.store.event(`worker.${kind}`, call, { text: text.slice(0, 2000) }),
+      schema: REPLY, about: `Reviewer: ${reviewer.name}`, onEvent: (kind, text) => this.store.event(`worker.${kind}`, call, { text: text.slice(0, 2000) }),
     }, signal);
     // A replay has no step of its own, so there is nothing to add its cost to.
     const step = this.store.one("select key from effects where kind = 'review' and ref = ? and state = 'started'", id)?.key;
@@ -255,14 +292,15 @@ ${about}
 ${shots.join("\n")}`;
   }
 
-  private firstAsk(reviewer: Reviewer, about: string, patch: string, cases: boolean, scope: boolean, same: boolean): string {
+  private firstAsk(reviewer: Reviewer, about: string, patch: string, cases: boolean, scope: boolean, same: boolean, hard: boolean): string {
     const lists = this.checks.lists.files;
     const asked = [
       cases ? `- Under "${CASES}" below stand the cases that were asked for. Look for a test of each, new or there before, that would fail if the case went wrong. A case without one is serious: name the case, and use null as proof. The other reviewers leave this to you.` : "",
-      scope ? `- After "${SCOPE}" below stands what is not part of this work. A change that does any of it is serious, however good it is: name the lines, and use null as proof. What the work itself cannot do without is no part of that, nor is what a message from the owner or the orchestrator asked for. The other reviewers leave this to you.` : "",
+      hard ? TRIED_RULE.trimEnd() : "",
+      scope ? `- After "${SCOPE}" below stands what is not part of this work. A change that does any of it is serious, however good it is: name the lines, and use null as proof. What the work itself cannot do without is no part of that, nor is what a message from the owner or the orchestrator asked for. Of a message from a screen ${PAGE_TOO}, that holds only for what shows on that screen. The other reviewers leave this to you.` : "",
       same ? `- After "${SAME}" below stands why nobody should notice this work, and so its tests were not held to fail without it. Anything it does change for who uses the app or calls the code is serious: say what, with a proof where one can show it. The other reviewers leave this to you.` : "",
     ].filter((a) => a !== "").join("\n");
-    return `${instructions("reviewer", this.project, { focus: reviewer.focus, how_to_search: HOW_TO_SEARCH, allowed_checks: this.project.allowChecks.join(", "), one_line_summary: SHORT, asked_of_this_one: asked,
+    return `${instructions("reviewer", this.project, { focus: reviewer.focus, code_rules: instructions("code-rules", this.project), how_to_search: HOW_TO_SEARCH, allowed_checks: this.project.allowChecks.join(", "), one_line_summary: SHORT, what_people_would_see: SEEN, asked_of_this_one: asked,
       written_by_hamlet: lists.length > 0 ? `- The harness writes these files itself, once the change is laid on main: ${lists.join(", ")}. That one of them is not part of the change, or is out of date in your worktree, is no problem.` : "" })}
 
 # What the author says it is for
@@ -275,16 +313,19 @@ ${patch}`;
   }
 
   /** Reads one change from the start. The replay on past commits uses this with no task behind it. */
-  async first(id: string, sha: string, about: string, files: readonly FileDiff[], small: boolean, cwd: string, signal: AbortSignal, shots: readonly string[] = []): Promise<Readonly<Raised & { reviewer: string; shadow: boolean; state: string }>[]> {
+  async first(id: string, sha: string, about: string, files: readonly FileDiff[], small: boolean, cwd: string, signal: AbortSignal, shots: readonly string[] = [], plan = about): Promise<Readonly<Raised & { reviewer: string; shadow: boolean; state: string }>[]> {
     const cast = this.project.reviewers.filter((r) => (r.pictures ? shots.length > 0 : joins(r, files, this.engine.rules.oneWay.paths)));
     const patch = files.map((f) => f.patch).join("");
     // One of them looks for the tests of the cases, for what is out of scope and for what was not to change, or each would raise the same missing one.
-    const one = cast.find((r) => !r.pictures && !r.shadow), asks = (words: string, rule: string): boolean => about.includes(words) && this.store.setting(`planning.off.${rule}`) === null;
-    const cases = asks(CASES, "cases"), scope = asks(SCOPE, "scope"), same = asks(SAME, "bites");
+    // That is read from the plan alone: what a builder wrote stands in `about` too, and may hold any words.
+    const wanted = ruleOn(this.project, this.store, "hard") ? asked(plan) : [];
+    const one = cast.find((r) => !r.pictures && !r.shadow), asks = (words: string, rule: string): boolean => plan.includes(words) && this.store.setting(`planning.off.${rule}`) === null;
+    const cases = asks(CASES, "cases"), scope = asks(SCOPE, "scope"), same = asks(SAME, "bites"), hard = wanted.length > 0;
     const each = await Promise.all(cast.map(async (r) => {
-      const { findings } = await this.ask(r, id, r.pictures ? this.pictureAsk(r, about, shots) : this.firstAsk(r, about, patch, cases && r === one, scope && r === one, same && r === one), false, small, cwd, signal);
+      const { findings } = await this.ask(r, id, r.pictures ? this.pictureAsk(r, about, shots) : this.firstAsk(r, about, patch, cases && r === one, scope && r === one, same && r === one, hard && r === one), false, small, cwd, signal);
       const judged = [];
-      for (const [i, f] of (findings as Raised[]).entries()) {
+      for (const [i, said] of (findings as Raised[]).entries()) {
+        const f = this.weigh(id, said, r.pictures === true);
         const proof = f.severity === "minor" ? "none" : (await this.prove(sha, `${id.replace(/[^a-z0-9]+/gi, "-")}-${r.name}-${i}`, f.proof, signal)).state;
         const state = f.severity === "minor" ? "minor" : proof === "shown" ? "proven" : proof === "refuted" ? "false" : "unproven";
         judged.push({ ...f, reviewer: r.name, shadow: r.shadow === true, state });
@@ -313,7 +354,7 @@ ${patch}`;
     // The very same code is not reviewed twice: what was open on it has been settled since.
     if (store.setting(`reviewed.${input.task}`) === commit.sha) return { reviewed: true };
     const files = await this.repo.diff(commit.base, commit.sha);
-    const found = await this.first(input.attempt, commit.sha, `${task.title}\n\n${task.brief}${this.decided(input.task)}${steered(files.map((f) => f.path), this.project) ? `\n\n${STEERED}` : ""}`, files, Boolean(commit.small), this.repo.tree(input.task), signal, await this.pictures(input.task, commit.sha));
+    const found = await this.first(input.attempt, commit.sha, `${task.title}\n\n${task.brief}${this.decided(input.task)}${this.tried(input.task, task.brief)}${steered(files.map((f) => f.path), this.project) ? `\n\n${STEERED}` : ""}`, files, Boolean(commit.small), this.repo.tree(input.task), signal, await this.pictures(input.task, commit.sha), task.brief);
     // One that was stopped keeps nothing: its proofs were cut short, and the next round raises the same findings again.
     signal.throwIfAborted();
     store.tx(() => (store.set(`reviewed.${input.task}`, commit.sha), found.forEach((f) => this.keep(input.task, commit.sha, f))));
@@ -322,10 +363,34 @@ ${patch}`;
     return { reviewed: true, send: `The review found ${blocks.length === 1 ? "a problem" : `${blocks.length} problems`}. Fix each one, or if it is wrong use answer_finding with evidence: when its own reviewer does not accept that, a second one judges it.\n\n${blocks.map(words).join("\n\n")}` };
   }
 
+  private tried(task: string, brief: string): string {
+    return ruleOn(this.project, this.store, "hard") ? triedWords(this.store, task, brief) : "";
+  }
+
+  /** The finding as it counts, written down when that is more than its reviewer said, so that how often it happens can be read. */
+  private weigh(ref: string, said: Raised, pictures: boolean): Raised {
+    const f = pictures || !ruleOn(this.project, this.store, "seen") ? said : weighed(said);
+    if (f !== said) this.store.event("finding.weighed", ref, { file: f.file, seen: f.seen });
+    return f;
+  }
+
   private keep(task: string, sha: string, f: Raised & { reviewer: string; shadow: boolean; state: string }): void {
     this.store.run("insert into findings (task, sha, reviewer, shadow, severity, file, line, problem, harm, proof, state, short) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       task, sha, f.reviewer, f.shadow ? 1 : 0, f.severity, f.file, f.line, f.problem, f.harm, f.proof === null ? null : JSON.stringify(f.proof), f.state, f.short?.trim() || null);
     this.store.event("finding.raised", task, { reviewer: f.reviewer, shadow: f.shadow, state: f.state, file: f.file, problem: f.problem, ...(f.short?.trim() ? { short: f.short.trim() } : {}) });
+  }
+
+  /** What changed since a finding was raised. Once main has moved under the work that holds all that landed meanwhile. Of
+     files that are not the work's own only the names are given. Its own are those it changes now or did then, so one that a
+     fix took out again is still shown. When they cannot be told, all of it is. */
+  private async since(task: string, open: readonly Row[], sha: string): Promise<Readonly<{ patch: string; others: string }>> {
+    const from = open[0].sha as string, files = await this.repo.diff(from, sha), all = files.map((f) => f.patch).join("");
+    const own = await Promise.all([from, sha].map((s) => this.repo.changed(s))).catch((error: Error) => (this.store.event("review.all-shown", task, { why: error.message.slice(0, 500) }), []));
+    if (own.some((of) => of.length === 0) || own.length === 0) return { patch: all, others: "" };
+    const mine = new Set([...own.flat(), ...open.map((o) => o.file as string)]), rest = files.filter((f) => !mine.has(f.path)).map((f) => f.path);
+    return { patch: files.filter((f) => mine.has(f.path)).map((f) => f.patch).join(""), others: rest.length === 0 ? "" : `
+Main has moved on under this work meanwhile. That also changed ${rest.length} files that are not part of it. They are in your folder as they are now, so read one where this work meets it:
+${rest.slice(0, NAMED).map((f) => `- ${f}`).join("\n")}${rest.length > NAMED ? `\n- and ${rest.length - NAMED} more: git diff --name-only ${from} ${sha}` : ""}` };
   }
 
   /** The one re-read after a fix. Proofs are run again; whoever raised an unproven finding judges the fix or the answer to it. */
@@ -347,8 +412,8 @@ ${patch}`;
       if (now.state === "none" && idle(now.out) !== null) empty.set(f.id, now.why);
       else verdicts.set(f.id, now.state === "refuted" ? { state: "fixed", why: "its proof now passes" } : { state: "proven", why: now.state === "shown" ? "its proof still fails" : `its proof could not be run again: ${now.why}` });
     }
-    const fresh: (Raised & { reviewer: string; shadow: boolean; state: string })[] = [];
-    const patch = (await this.repo.diff(open[0].sha, commit.sha)).map((f) => f.patch).join("");
+    const fresh: (Raised & { reviewer: string; shadow: boolean; state: string })[] = [], back = new Set<string>();
+    const { patch, others } = await this.since(input.task, open, commit.sha);
     const shots = await this.pictures(input.task, commit.sha);
     for (const [name, mine] of Map.groupBy(open, (o) => o.reviewer as string)) {
       const reviewer = this.project.reviewers.find((r) => r.name === name);
@@ -359,7 +424,7 @@ ${patch}`;
       }
       const about = store.one("select title, brief from tasks where id = ?", input.task)!;
       const prompt = `The author has answered your review. Read only what changed since, below. For each finding by id, say whether it is settled: fixed, or shown to be wrong by the author's evidence. Add a finding only for a defect this fix itself brought in.
-${SHORT}
+${SHORT}${reviewer.pictures ? "" : `\n${SEEN}`}
 
 ${mine.map((o) => `${words(o)}${empty.has(o.id) ? `\nThat proof is none: ${empty.get(o.id)}. Judge from the code.` : ""}\nThe author's answer: ${o.answer ?? "none; look for a fix"}`).join("\n\n")}
 
@@ -367,20 +432,24 @@ ${mine.map((o) => `${words(o)}${empty.has(o.id) ? `\nThat proof is none: ${empty
 
 ${about.title}
 
-${about.brief}${this.decided(input.task)}
+${about.brief}${this.decided(input.task)}${this.tried(input.task, about.brief)}
 
 # What changed since your review
 
-${reviewer.pictures ? `New pictures:\n${shots.join("\n")}` : patch}`;
+${reviewer.pictures ? `New pictures:\n${shots.join("\n")}` : `${patch}${others}`}`;
       const reply = await this.ask(reviewer, input.attempt, prompt, true, Boolean(commit.small), this.repo.tree(input.task), signal);
       const settled: Settled[] = Array.isArray(reply.settled) ? reply.settled : [];
       unproven.forEach((o) => {
         const said = settled.find((s) => s.id === o.id);
         verdicts.set(o.id, said?.settled === true ? { state: o.answer === null ? "fixed" : "answered", why: said.why } : { state: "unproven", why: said?.why ?? "the reviewer did not say it was settled" });
       });
-      for (const [i, f] of (reply.findings as Raised[]).entries()) {
-        const shown = f.severity === "serious" && (await this.prove(commit.sha, `new-${input.task.replace("/", "-")}-${name}-${i}`, f.proof, signal)).state === "shown";
-        fresh.push({ ...f, reviewer: name, shadow: false, state: shown ? "proven" : "minor" });
+      for (const [i, said] of (reply.findings as Raised[]).entries()) {
+        const f = this.weigh(input.task, said, reviewer.pictures === true), seen = !reviewer.pictures && ruleOn(this.project, store, "seen") && visible(f);
+        const proof = f.severity === "serious" ? (await this.prove(commit.sha, `new-${input.task.replace("/", "-")}-${name}-${i}`, f.proof, signal)).state : "none";
+        // Without a proof a new one is only noted, or a second look could go on for ever. One that somebody would see goes back all the same, once, unless its own proof shows it wrong.
+        const state = proof === "shown" ? "proven" : !seen ? "minor" : proof === "refuted" ? "false" : "unproven";
+        fresh.push({ ...f, reviewer: name, shadow: false, state });
+        if (seen && (state === "proven" || state === "unproven")) back.add(f.problem);
       }
     }
     // What its author disputes with evidence, and its own reviewer still holds to, goes to a reviewer who did not raise it.
@@ -397,6 +466,12 @@ ${reviewer.pictures ? `New pictures:\n${shots.join("\n")}` : patch}`;
     });
     const left = store.all("select * from findings where task = ? and shadow = 0 and state in ('proven','unproven') order by id", input.task);
     if (left.length === 0) return { reviewed: true };
+    // All that was asked is settled, and the fix brought in something new that somebody would see: its builder may mend that once.
+    const again = `fresh.${input.task}`;
+    if (left.every((f) => !verdicts.has(f.id)) && left.some((f) => back.has(f.problem)) && store.setting(again) !== input.attempt) {
+      store.tx(() => store.set(again, input.attempt));
+      return { reviewed: true, send: `Your fix settled what was found, and brought in ${left.length === 1 ? "a new problem" : `${left.length} new problems`} that people would see. Fix each one, or if it is wrong use answer_finding with evidence.\n\n${left.map(words).join("\n\n")}` };
+    }
     return { reviewed: true, stuck: `${left.length === 1 ? "A finding is" : `${left.length} findings are`} still open after the fix:\n${left.map((f) => `- ${f.file}:${f.line} ${f.problem} (${f.verdict ?? "new in the fix"})`).join("\n")}` };
   }
 }

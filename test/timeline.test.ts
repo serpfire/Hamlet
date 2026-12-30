@@ -40,7 +40,7 @@ test("a run is one strip with no gap in it, from its start until it is live", ()
   did(50, "batch.moved", "1", { state: "pushing" }), did(50, "car.landed", "s/a", { batch: 1 }), did(51, "batch.moved", "1", { state: "deploying" });
   did(54, "batch.ended", "1", { state: "done", note: "" }), did(54, "car.live", "s/a", { batch: 1 });
   store.run("insert into cars (task, sha, state, small) values ('s/a', 'x', 'landed', 0)");
-  assert.deepEqual(told(), [[0, 2, "wait", "Waited for a free place"], [2, 9, "build", "Built"], [11, 10, "you", "Waited for you"], [21, 4, "check", "Review found 1 problem"], [25, 3, "build", "Fixed it"],
+  assert.deepEqual(told(), [[0, 2, "wait", "Waited to start"], [2, 9, "build", "Built"], [11, 10, "you", "Waited for you"], [21, 4, "check", "Review found 1 problem"], [25, 3, "build", "Fixed it"],
     [28, 2, "check", "Review passed"], [30, 3, "wait", "In line to land"], [33, 17, "land", "Tested in batch 1"], [50, 4, "land", "Deployed"]]);
   const run = runOf(store, "s/a")!;
   assert.equal(run.spans[1].note, "Looked at the page once. Its checks failed once");
@@ -69,7 +69,7 @@ test("a try that stops, a wait for help and a change that is sent back are each 
   did(15, "task.reopened", "s/a"), step("turn", 16, 20, "ok", "s/a#2"), step("review", 20, 21, "ok", "s/a#2");
   did(21, "car.joined", "s/a", { held: false }), did(22, "car.riding", "s/a", { batch: 1 }), did(30, "car.ejected", "s/a", { why: "Its checks passed alone but fail on current main:\n$ x" }), did(30, "task.sent-back", "s/a", { why: "" });
   step("turn", 31, 33, "ok", "s/a#2"), at(33);
-  assert.deepEqual(told(), [[0, 5, "build", "This try was stopped"], [5, 10, "wait", "Stopped and needed help"], [15, 1, "wait", "Waited for a free place"], [16, 4, "build", "Built again"], [20, 1, "check", "Review passed"],
+  assert.deepEqual(told(), [[0, 5, "build", "This try was stopped"], [5, 10, "wait", "Stopped and needed help"], [15, 1, "wait", "Waited to start"], [16, 4, "build", "Built again"], [20, 1, "check", "Review passed"],
     [21, 1, "wait", "In line to land"], [22, 8, "land", "Sent back by batch 1"], [30, 1, "wait", "Waited for its builder"], [31, 2, "build", "Fixed what sent it back"]]);
   const [stopped, help, , , , , back] = runOf(store, "s/a")!.spans;
   assert.deepEqual([stopped.note, help.note, back.note], ["It ran out of turns", undefined, "Its tests failed on the newest code"]);

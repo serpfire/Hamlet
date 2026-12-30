@@ -1,6 +1,8 @@
 import { computed, createApp, inject, onMounted, onUnmounted, provide, reactive, ref, shallowRef, watch } from "/vue.js";
 import { Agents } from "/agents.js";
+import { Audit } from "/audit.js";
 import { Board } from "/drawing.js";
+import { Guide } from "/guide.js";
 import { Home, PARTS } from "/home.js";
 import { Go, linkFrom, Rich } from "/links.js";
 import { Act, ago, ask, long, short, size } from "/parts.js";
@@ -16,7 +18,7 @@ import { Work } from "/work.js";
 import { Selection } from "/write.js";
 
 const Numbers = {
-  components: { Over, Runs },
+  components: { Audit, Over, Runs },
   setup() {
     const hub = inject("hub"), days = ref(7), n = shallowRef(null);
     const read = async () => { const got = await hub.read(`/api/numbers?days=${days.value}`); if (got) n.value = got; };
@@ -25,14 +27,14 @@ const Numbers = {
     const trend = (now, before) => (before === null ? "" : before === 0 || Math.abs(now / before - 1) < 0.1 ? "about the same" : now < before ? `${Math.round((1 - now / before) * 100)}% faster` : `${Math.round((now / before - 1) * 100)}% slower`);
     return { hub, n, days, long, short, trend, SPANS, compared: computed(() => n.value.steps.some((x) => x.before !== null)), size: computed(() => ({ small: "Small changes", larger: "Larger changes" })[hub.route.part]), most: computed(() => Math.max(1, ...n.value.steps.map((x) => x.total))) };
   },
-  template: `<section><a v-if="size" class="back" href="#numbers">‹ Numbers</a><div class="head"><h1>{{ size ? size + ", from ready to live" : "How long each step takes" }}</h1><label style="grid-auto-flow:column;align-items:center">Over the last<select v-model.number="days"><option v-for="[d, name] in SPANS" :key="d" :value="d">{{ name }}</option></select></label></div>
+  template: `<section><a v-if="size" class="back" href="#numbers">‹ Numbers</a><div class="head"><h1>{{ size ? size + ", from ready to live" : "How Hamlet is doing" }}</h1><label style="grid-auto-flow:column;align-items:center">Over the last<select v-model.number="days"><option v-for="[d, name] in SPANS" :key="d" :value="d">{{ name }}</option></select></label></div>
       <p v-if="!size && n && !n.steps.length" class="empty">Nothing has been measured in this time.</p></section>
-    <Runs v-if="size" :size="hub.route.part" :days="days" /><template v-else-if="n && n.steps.length"><section v-if="n.journeys.length"><h2>From ready to live</h2><div class="plans"><div v-for="j in n.journeys" :key="j.size" class="card"><h3><a :href="'#numbers/' + (j.size === 'Small changes' ? 'small' : 'larger')">{{ j.size }}</a></h3><div class="with"><p class="big">{{ long(j.typical) }}</p><Over :name="j.size" :series="j.series" :days="days" /></div><p>Typical of {{ j.changes }}. The slowest tenth took {{ long(j.slow) }} or more.</p><p v-if="j.before !== null" class="mute">{{ trend(j.typical, j.before) }} than the time before</p></div></div></section>
+    <Runs v-if="size" :size="hub.route.part" :days="days" /><template v-else-if="n && n.steps.length"><Audit :days="days" /><section v-if="n.journeys.length"><h2>From ready to live</h2><div class="plans"><div v-for="j in n.journeys" :key="j.size" class="card"><h3><a :href="'#numbers/' + (j.size === 'Small changes' ? 'small' : 'larger')">{{ j.size }}</a></h3><div class="with"><p class="big">{{ long(j.typical) }}</p><Over :name="j.size" :series="j.series" :days="days" /></div><p>Typical of {{ j.changes }}. The slowest tenth took {{ long(j.slow) }} or more.</p><p v-if="j.before !== null" class="mute">{{ trend(j.typical, j.before) }} than the time before</p></div></div></section>
       <section v-if="n.zone.machine.minutes"><h2>What this machine can carry</h2><p class="mute">Load is counted for each core. New work waits below the line of {{ n.zone.line.toFixed(1) }}, and what is landing goes first. The line moves by one step a day at most, by what these runs show.</p>
         <div class="figures"><div><p class="big">{{ n.zone.machine.load.toFixed(2) }}</p><p class="mute">load, on average</p></div><div><p class="big">{{ n.zone.machine.most.toFixed(2) }}</p><p class="mute">the highest</p></div><div><p class="big">{{ Math.round(100 * n.zone.machine.waited) }}%</p><p class="mute">of the time a test run waited for room</p></div></div>
         <p v-if="!n.zone.bands.length" class="mute">No test run has been measured yet.</p><div v-else class="scroll"><table class="numbers"><thead><tr><th>Load</th><th>Test runs</th><th>Time, against a calm machine</th><th>Spoiled by the machine</th></tr></thead><tbody><tr v-for="b in n.zone.bands" :key="b.from"><th scope="row">{{ b.to === null ? b.from + " or more" : b.from + " to " + b.to }}</th><td>{{ b.runs }}</td><td>{{ b.slower === null ? "not known yet" : b.slower.toFixed(2) + " times" }}</td><td>{{ Math.round(100 * b.spoiled) }}%</td></tr></tbody></table></div>
         <ul v-if="n.zone.moves.length" class="lines"><li v-for="m in n.zone.moves" :key="m.at">{{ new Date(m.at).toLocaleDateString([], { month: "short", day: "numeric" }) }}: the line went from {{ m.from }} to {{ m.to }}. {{ m.runs }} runs near it took {{ m.slower }} times as long as on a calm machine, and {{ Math.round(100 * m.spoiled) }}% were spoiled.</li></ul></section>
-      <section v-if="n.tries.tasks"><h2>Done on the first try</h2><div class="figures"><div><p class="big">{{ Math.round(100 * n.tries.first / n.tries.tasks) }}%</p><p class="mute">of {{ n.tries.tasks }} finished tasks needed one builder</p></div><div><p class="big">{{ Math.round(100 * n.tries.clean / n.tries.tasks) }}%</p><p class="mute">passed tests and review with nothing sent back</p></div></div></section>
+      <section v-if="n.tries.tasks"><h2>Done on the first try</h2><div class="figures"><div><p class="big">{{ Math.round(100 * n.tries.first / n.tries.tasks) }}%</p><p class="mute">of {{ n.tries.tasks }} finished tasks needed one builder</p></div><div><p class="big">{{ Math.round(100 * n.tries.clean / n.tries.tasks) }}%</p><p class="mute">were done in one go, with no question and nothing sent back</p></div></div></section>
       <section><h2>Where the time goes</h2><p class="mute">Most time first. Steps that run side by side are added up.</p><div class="scroll"><table class="numbers"><thead><tr><th>Step</th><th>Over time</th><th>All its time</th><th>Runs</th><th>Typical wait</th><th>Typical work</th><th>Slowest tenth</th><th>Did not go through</th><th>Tokens</th><th v-if="compared">Against the time before</th></tr></thead>
         <tbody><tr v-for="x in n.steps" :key="x.step"><th scope="row">{{ x.step }}<span class="share"><i :style="{ width: (100 * x.total) / most + '%' }"></i></span></th><td><Over :name="x.step" :series="x.series" :days="days" /></td><td>{{ long(x.total) }}</td><td>{{ x.runs }}</td><td>{{ long(x.wait) }}</td><td>{{ x.work ? long(x.work) : "" }}</td><td>{{ long(x.slow) }}</td><td>{{ x.failed || "" }}</td><td>{{ x.tokens ? short(x.tokens) : "" }}</td><td v-if="compared">{{ trend(x.work || x.wait, x.before) }}</td></tr></tbody></table></div></section>
       <section v-if="n.blames.times"><h2>When a batch failed</h2><div class="figures"><div><p class="big">{{ n.blames.times }}</p><p class="mute">times a change was found and pulled out</p></div><div><p class="big">{{ Math.round(100 * n.blames.pointed / n.blames.times) }}%</p><p class="mute">the failure pointed at the right one</p></div><div><p class="big">{{ (n.blames.runs / n.blames.times).toFixed(1) }}</p><p class="mute">runs each took</p></div><div v-if="n.blames.together"><p class="big">{{ n.blames.together }}</p><p class="mute">failed only together with another</p></div></div></section>
@@ -64,19 +66,19 @@ const Memory = {
     <section v-if="retired.length"><details><summary>{{ retired.length }} replaced or forgotten</summary><ul class="list" style="margin-top:16px"><li v-for="m in retired" :key="m.id"><p class="said">{{ m.text }}</p><span class="mute">{{ m.why === "replaced by owner" ? "replaced by you" : m.why }}<template v-if="textOf(m.replaced_by)">. Now: {{ textOf(m.replaced_by).text }}</template></span><div><Act label="Bring back" tool="bring_back" :args="{ memory: m.id }" /></div></li></ul></details></section>`,
 };
 
-const SCREENS = [["today", "Today", Home], ["work", "Work", Work], ["swarms", "Swarms", Swarms], ["queue", "Land queue", Queue], ["agents", "Agents", Agents], ["numbers", "Numbers", Numbers], ["progress", "Progress", ProgressScreen], ["memory", "Memory", Memory], ["settings", "Settings", Settings]];
+const SCREENS = [["today", "Today", Home], ["work", "Work", Work], ["swarms", "Swarms", Swarms], ["queue", "Land queue", Queue], ["agents", "Agents", Agents], ["numbers", "Numbers", Numbers], ["progress", "Progress", ProgressScreen], ["memory", "Memory", Memory], ["settings", "Settings", Settings], ["guide", "Guide", Guide]];
 
 const App = {
   components: { Board, Find, Home, Popup, Selection },
   setup() {
     const state = shallowRef(null), online = ref(true), note = ref(null), links = shallowRef([]), board = shallowRef(null), finding = ref(false), wrong = ref("");
-    const route = reactive({ name: "today", part: "" });
+    const route = reactive({ name: "today", part: "", bare: true });
     const follow = () => {
       const [name, ...rest] = location.hash.slice(1).split("/");
       if (name === "open" && canOpen(rest[0])) return void (links.value = [linkFrom(rest[0], decodeURIComponent(rest.slice(1).join("/")))]);
       // The plans had a screen of their own, and links to it are still about.
       if (name === "plans") return void Object.assign(route, { name: "settings", part: "logins" });
-      Object.assign(route, { name: [...SCREENS, ...PARTS].some(([n]) => n === name) ? name : "today", part: decodeURIComponent(rest.join("/")) });
+      Object.assign(route, { name: [...SCREENS, ...PARTS].some(([n]) => n === name) ? name : "today", part: decodeURIComponent(rest.join("/")), bare: location.hash === "" });
     };
     // On a phone the row of screens is wider than the page, so the one you are on is brought into view.
     watch([() => route.name, () => state.value !== null], () => {
@@ -114,6 +116,7 @@ const App = {
       act: async (tool, args, label) => (await tryTo(() => ask("/api/do", { tool, args }))) && (say(`${label}: done`), true),
       title: (id) => state.value.tasks.find((t) => t.id === id)?.title ?? id,
       open: (link) => (link.kind === "page" ? ((finding.value = false), (links.value = []), (location.hash = link.id)) : (links.value = [...links.value, link])),
+      find: () => (finding.value = true),
       back: () => (links.value = links.value.slice(0, -1)),
       shut: () => ((links.value = []), location.hash.startsWith("#open/") && history.replaceState(null, "", "#today")),
       openTask: (task, tab) => hub.open({ kind: "task", id: task, tab }),
@@ -153,10 +156,10 @@ const App = {
     onUnmounted(() => feed.close());
     const needs = computed(() => (state.value ? state.value.needs.length : 0));
     watch(needs, (n) => (document.title = n ? `(${n}) Hamlet` : "Hamlet"));
-    return { state, online, note, links, board, finding, wrong, route, needs, SCREENS, home: computed(() => PARTS.some(([n]) => n === route.name)), screen: computed(() => SCREENS.find(([n]) => n === route.name)?.[2]) };
+    return { state, online, note, links, board, finding, wrong, route, needs, screens: computed(() => SCREENS.filter(([n]) => n !== "guide" || state.value?.guide)), home: computed(() => PARTS.some(([n]) => n === route.name) || (route.name === "guide" && !state.value?.guide)), screen: computed(() => SCREENS.find(([n]) => n === route.name)?.[2]) };
   },
-  template: `<div class="frame" :class="{ home }"><header class="top"><a href="#today" class="mark"><img src="/hamlet.svg" alt="" />Hamlet</a><span class="mute">{{ state?.project }}</span>
-      <nav aria-label="Screens"><a v-for="[n, w] in SCREENS" :key="n" :href="'#' + n" :aria-current="(n === 'today' ? home : route.name === n) ? 'page' : null">{{ w }}<span v-if="n === 'today' && needs" class="count" :class="{ long: needs > 9 }">{{ needs }}</span></a></nav>
+  template: `<div class="frame" :class="{ home, guided: state?.guide }"><header class="top"><a href="#today" class="mark"><img src="/hamlet.svg" alt="" />Hamlet</a><span class="mute">{{ state?.project }}</span>
+      <nav aria-label="Screens"><a v-for="[n, w] in screens" :key="n" :href="'#' + n" :aria-current="(n === 'today' ? home : route.name === n) ? 'page' : null">{{ w }}<span v-if="n === 'today' && needs" class="count" :class="{ long: needs > 9 }">{{ needs }}</span></a></nav>
       <button class="search" aria-keyshortcuts="/ Meta+K Control+K" @click="finding = true"><span>Search</span><kbd>/</kbd></button><span class="live" :class="{ off: !online }" role="status">{{ online ? "Live" : "Not connected. Showing the last thing it said." }}</span></header>
     <main v-if="!state"><p class="empty">{{ wrong || "Loading…" }}</p></main><Home v-else-if="home" /><main v-else><component :is="screen" /></main></div>
     <Selection /><Find v-if="finding && state" @close="finding = false" /><Popup v-if="links.length && state" :links="links" /><Board v-if="board" :ask="board" /><p v-if="note" :key="note.text" class="toast" :class="{ bad: note.bad }" role="status" popover="manual" v-over>{{ note.text }}</p>`,

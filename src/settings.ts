@@ -1,6 +1,7 @@
 // The Settings page: the few things the owner may want to change, and the history of those changes, each of which can be undone. A switch
 // that was there before keeps its own tool, its own rule on who may use it, and its own event in the log.
 import { Refused, type Engine } from "./engine.ts";
+import type { News } from "./news.ts";
 import { helperOff, switchHelper } from "./helper.ts";
 import { focusFirst, switchFocusFirst } from "./order.ts";
 import type { Queue } from "./queue.ts";
@@ -18,21 +19,26 @@ const word = (on: boolean): string => (on ? "on" : "off");
 
 /** The tools that change what is on the page, with the argument that makes it a change where they can also only tell. */
 const CHANGES: Readonly<Record<string, string | null>> = {
-  set_setting: null, undo_setting: null, switch_power: null, use_plan: null, stop_plan: null,
-  helper: "switch", focus_first: "state", undrawn_rule: "state",
+  set_setting: null, undo_setting: null, skip_version: null, switch_power: null, use_plan: null, stop_plan: null,
+  helper: "switch", focus_first: "state", undrawn_rule: "state", new_versions: "state",
 };
 export const changesSetting = (tool: unknown, args: any): boolean => typeof tool === "string" && Object.hasOwn(CHANGES, tool) && (CHANGES[tool] === null || Boolean(args?.[CHANGES[tool]!]));
 
-const POWERS = { "edit-protected": "Edit protected files", "choose-model": "Choose the model", "card-answers": "Answer your cards", "undo-live": "Undo a live change", "live-errors": "Read the live app's errors" } as const;
+const POWERS = { "edit-protected": "Edit protected files", "choose-model": "Choose the model", "card-answers": "Answer your cards", "undo-live": "Undo a live change", "live-errors": "Read the live app's errors", "shelve-items": "Close or put off tracker items on your answer", "live-steps": "Run live steps you said yes to" } as const;
 const SWITCHED = "power.switched", powerOf = (id: string): keyof typeof POWERS | null => (id.startsWith("power.") && Object.hasOwn(POWERS, id.slice(6)) ? (id.slice(6) as keyof typeof POWERS) : null);
 
 export class Settings {
   private readonly engine: Engine;
   private readonly queue: Pick<Queue, "wake">;
 
-  constructor(engine: Engine, queue: Pick<Queue, "wake">) {
+  private readonly news: News | null;
+  private readonly lookForNews: () => void;
+
+  constructor(engine: Engine, queue: Pick<Queue, "wake">, news: News | null = null, lookForNews: () => void = () => {}) {
     this.engine = engine;
     this.queue = queue;
+    this.news = news;
+    this.lookForNews = lookForNews;
   }
 
   /** Sets one, or with null goes back to what is usual here. */
@@ -52,8 +58,9 @@ export class Settings {
   }
 
   private switches(): Switch[] {
-    const { engine } = this, { store } = engine;
+    const { engine, news } = this, { store } = engine;
     return [
+      ...(news === null ? [] : [{ id: "news", label: "Tell me about new versions", about: `A card on Today says when a newer Hamlet is out. Nothing updates by itself. Once a day Hamlet reads one public file on GitHub, and sends nothing about you or your work.${news.on && news.failed !== null ? " The last try to read it did not work. Hamlet tries again within the hour." : ""}`, tool: "new_versions", argument: "state", event: "news.switched", on: () => news.on, turn: (on: boolean, by: string) => (news.switch(on, by), this.lookForNews()) }]),
       ...(engine.rules.helper === null ? [] : [{ id: "helper", label: "A stronger model steps in when reviews keep failing", about: "", tool: "helper", argument: "switch", event: "helper.switched", on: () => !helperOff(store), turn: (on: boolean, by: string) => switchHelper(store, on, by) }]),
       { id: "focus-first", label: "Work in your areas goes first", about: "Off, quick changes go first.", tool: "focus_first", argument: "state", event: "focus.first.switched", on: () => focusFirst(store), turn: (on, by) => (switchFocusFirst(store, on, by), store.tx(() => engine.schedule())) },
       { id: "undrawn", label: "Do not ask you about screen changes nobody can see", about: "", tool: "undrawn_rule", argument: "state", event: "undrawn.switched", on: () => undrawnOn(store), turn: (on, by) => switchUndrawn(store, on, by) },
@@ -105,13 +112,13 @@ export class Settings {
     return KEYS.flatMap((key) => { const { bad, usual } = look(store, base, key); return bad === null ? [] : [{ key, label: LABELS[key], value: bad, why: problem(key, bad)!, usual }]; });
   }
 
-  /** All that the page shows. `powers` is whether Hamlet has the tool that switches them. */
-  page(powers: boolean): object {
+  /** All that the page shows. `powers` are those the project has a use for, or null where Hamlet has no tool that switches them. */
+  page(powers: readonly string[] | null): object {
     const { store, base } = this.engine, { now, usual } = look(store, base, "agents");
     return {
       agents: { now, usual, most: Math.max(MOST, Number(usual)) },
       switches: this.switches().map(({ id, label, about, tool, argument, on }) => ({ id, label, about, tool, argument, on: on() })),
-      powers: powers ? Object.entries(POWERS).map(([power, label]) => ({ power, label, on: store.setting(`power.off.${power}`) === null })) : null,
+      powers: powers ? Object.entries(POWERS).filter(([power]) => powers.includes(power)).map(([power, label]) => ({ power, label, on: store.setting(`power.off.${power}`) === null })) : null,
       ignored: this.ignored(),
       history: this.history(),
     };

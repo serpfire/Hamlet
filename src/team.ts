@@ -42,12 +42,19 @@ export class Team {
   private readonly repo: Repo;
   private readonly checks: Checks;
   private asking: Promise<unknown> = Promise.resolve();
+  /** Takes a look that is too long for one turn (live.ts). */
+  long: ((lookup: Lookup, question: string) => string) | null = null;
 
   constructor(engine: Engine, repo: Repo, checks: Checks) {
     this.engine = engine;
     this.project = repo.project;
     this.repo = repo;
     this.checks = checks;
+  }
+
+  /** Whether every finished change goes through checks of the project's own, besides those its plan names. */
+  get hasGuards(): boolean {
+    return this.project.buildChecks.length > 0;
   }
 
   lookups(who: Who): readonly Lookup[] {
@@ -64,6 +71,10 @@ export class Team {
     const found = this.lookups(who).find((l) => l.name === name);
     if (!found) throw new Refused([`${name} is not one of: ${this.lookups(who).map((l) => l.name).join(", ") || "(none are set up)"}`]);
     if (question.trim() === "" || question.length > 4000 || question.trim().startsWith("-")) throw new Refused(["ask one question of at most 4,000 characters, which does not begin with a dash"]);
+    if (found.later !== undefined) {
+      if (this.long === null) throw new Refused([`${name} takes too long to be asked here`]);
+      return Promise.resolve(this.long(found, question.trim()));
+    }
     const mine = this.asking.then(async () => {
       const [program, ...args] = commandWords(found.run), ran = await run(program, [...args, question.trim()], { cwd: this.project.repo, env: cleanEnv(), signal: AbortSignal.timeout(LOOKUP_MS), about: { what: `Looking up: ${name}`, ref } });
       const lines = ran.stdout.trimEnd().split("\n").filter((l) => l !== "");
@@ -100,6 +111,30 @@ export class Team {
     const path = await this.repo.at(`test-${process.pid}-${Date.now()}`, await this.repo.fetchMain());
     try {
       return await this.test(path, file, "orchestrator", undefined, wait, stop);
+    } finally {
+      await this.repo.drop(path);
+    }
+  }
+
+  /** The checks that every finished change goes through (`buildChecks`), on a task's work as it stands, in a copy that is
+     taken away again. */
+  async guards(task: string, clock?: Clock): Promise<string> {
+    const { buildChecks } = this.project, sha = await this.repo.asItStands(task);
+    if (sha === null) return "Your work has changed nothing yet, so there is nothing for them to read.";
+    const late = AbortSignal.timeout(ROOM_MS + TEST_MS), signal = clock ? timedBy(late, clock) : late;
+    const path = await this.repo.at(`guards-${process.pid}-${Date.now()}`, sha);
+    try {
+      // The lists are written first, as they are for the check at the end.
+      if (this.checks.lists.files.length > 0) await this.checks.lists.dress(path, sha, await this.repo.changed(sha), signal);
+      const said: string[] = [];
+      let red = false, unsure = false;
+      for (const command of buildChecks) {
+        const { passed, out } = await this.checks.once(path, command, signal, undefined, false, ROOM_MS, TEST_MS);
+        [red, unsure] = [red || passed === false, unsure || passed === null];
+        said.push(`$ ${command}\n${tail(out)}`);
+      }
+      this.engine.store.event("guards.asked", task, { passed: unsure ? null : !red });
+      return `${red ? "They refuse this work as it stands, and would send it back." : unsure ? "They did not finish, which says nothing about your work. Go on: they run again when you stop." : "They have nothing to refuse in this work as it stands. They run again when you stop."}\n\n${said.join("\n\n")}`;
     } finally {
       await this.repo.drop(path);
     }

@@ -8,7 +8,7 @@ export const NO_TEST = "Why no check here runs a test:";
 /** A brief as its planner wrote it, without the lists under it. */
 export const withoutLists = (brief: string): string => brief.split(HEAD)[0];
 export const under = (parts: readonly string[]): string => (parts.length === 0 ? "" : `${HEAD}${parts.join("\n\n")}`);
-const parts = (brief: string): string[] => brief.split(HEAD).slice(1).flatMap((all) => all.split("\n\n")).map((p) => p.trim()).filter((p) => p !== "");
+export const parts = (brief: string): string[] => brief.split(HEAD).slice(1).flatMap((all) => all.split("\n\n")).map((p) => p.trim()).filter((p) => p !== "");
 /** Whether the planner's part of a brief gives this reason. The same words in the brief itself are none. */
 export const marked = (brief: string, mark: string): boolean => parts(brief).some((p) => p.startsWith(mark));
 /** A brief without these reasons, for work they were not given for. */
