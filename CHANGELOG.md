@@ -2,6 +2,23 @@
 
 Every update of Hamlet, the newest first. To get the newest, open **Update Hamlet** in [When something is wrong](docs/7-problems.md).
 
+## 0.7 · December 30, 2026
+
+**New**
+
+- **Connections**, on **Settings**, is where you connect what is outside Hamlet, without editing a settings file.
+- **GitHub:** press **Connect**, type the code on GitHub's page, and your issues and pull requests are on the **Work** page. It needs the [GitHub CLI](https://cli.github.com). A switch takes them off again.
+- **Linear, Notion, Slack and others:** the orchestrator can [look things up](docs/3-your-project.md#connect-linear-and-other-services) in the connectors of your Claude account, so you can write *Build LIN-123* in the chat. It only reads, and each is off until you switch it on. It needs a Claude plan, and is new.
+- **Add another**, on the same page, lists connectors that help with building software. Each opens on Claude's page. Once you have added one and come back, Hamlet finds it.
+
+**Changed**
+
+- Codex agents no longer get the MCP servers and plugins in your own Codex settings, nor the apps connected to your ChatGPT account. Agents get only what you give them in Hamlet, as those on Claude already did.
+
+**Fixed**
+
+- When the browser that takes the pictures of your app closes, Hamlet opens a new one. Before, every look failed until you started Hamlet again.
+
 ## 0.6 · December 30, 2026
 
 **Changed**

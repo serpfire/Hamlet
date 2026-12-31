@@ -63,6 +63,7 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   assert.deepEqual([await bg(), await page.getByRole("button", { name: "Navy" }).getAttribute("aria-pressed")], [navy, "true"]);
 
   for (const [tool, args] of [["set_setting", { setting: "agents", value: "1" }], ["undo_setting", { change: 1 }], ["focus_first", { state: "off" }], ["helper", { switch: "off" }], ["stop_plan", { provider: "claude" }], ["switch_power", { power: "undo-live", state: "off" }]] as const) assert.deepEqual(await send(tool, args, "session"), [400, "only the owner changes a setting, on the Settings page"], tool);
+  assert.deepEqual(await send("look_in_connector", { connector: "Linear", question: "x" }, "session"), [400, "only the orchestrator looks something up in a connector"]);
   assert.deepEqual(await send("focus_first", {}, "session"), [200, ""], "reading one is no change");
   assert.deepEqual([await send("pause_queue", { why: "x" }, "session"), await send("resume_queue", {}, "session")], [[200, ""], [200, ""]], "a session can still stop landing");
 

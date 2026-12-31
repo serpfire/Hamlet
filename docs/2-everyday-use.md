@@ -105,7 +105,7 @@ decides itself, and tells you.
 | **Progress** | Whether Hamlet itself gets better at your project |
 | **Memory** | What every agent is told about your project |
 | **Guide** | Everything Hamlet can do, with a way to each. To leave it out, set [`guide`](5-settings.md) to `false` |
-| **Settings** | Pausing, how many agents work, and what Hamlet may do by itself |
+| **Settings** | Pausing, how many agents work, what Hamlet may do by itself, and what it is connected to |
 
 Press `/` or Command-K on any page to search the chat, tasks, choices, files and issues.
 

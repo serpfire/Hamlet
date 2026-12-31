@@ -26,6 +26,13 @@ test("a builder may read the listed sites and no others; without context-mode th
   for (const args of [codexArgs("build"), codexArgs("review", ["nodejs.org"])]) assert.match(args.join(" "), /network=\{enabled=false\}\}$/);
 });
 
+test("no Codex agent gets the apps connected to the owner's ChatGPT account, whatever its role and sites", () => {
+  for (const mode of ["build", "review", "orchestrate"] as const) for (const sites of [[], ["nodejs.org"]]) {
+    const args = codexArgs(mode, sites), at = args.indexOf("features.apps=false");
+    assert.deepEqual([args[at - 1], args.filter((a) => a.startsWith("features.apps")).length], ["-c", 1], `${mode} with ${sites.length} sites`);
+  }
+});
+
 test("the list takes exact hosts alone, so one entry never opens more than one site", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "internet-")), file = join(dir, "harness.json");
   t.after(() => rmSync(dir, { recursive: true, force: true }));

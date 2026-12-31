@@ -59,6 +59,9 @@ import { Runner } from "./runner.ts";
 import { Search } from "./search.ts";
 import { News, newsTools, updateCommand } from "./news.ts";
 import { changesSetting, Settings } from "./settings.ts";
+import { Connectors, signedOut } from "./connectors.ts";
+import { GithubLogin } from "./github-login.ts";
+import { connectionTools, connectorsLine } from "./connections.ts";
 import { Finish } from "./finish.ts";
 import { Shelf } from "./shelf.ts";
 import { Accept } from "./accept.ts";
@@ -231,6 +234,15 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   const tellNews = (): void => void news?.look().then((changed) => { if (changed) pages.forEach((p) => p.write("data: changed\n\n")); }).catch((error) => console.error("new versions:", error));
   const settings = new Settings(engine, queue, news, tellNews);
   settings.ignored().forEach((i) => console.error(`${i.label}: the stored value ${JSON.stringify(i.value)} is passed over, since ${i.why}`));
+  // A test gives its own agents, and then nothing outside is asked.
+  const connections = options.workers ? null : { claude: new Connectors(store, () => {
+    if (store.plan("claude") === "") {
+      // Where nobody is signed in it can be stopped for just that, and then the sign-in is what is missing.
+      if (signedOut(plans.list())) return null;
+      throw new Refused(["Claude is stopped, in Settings under Logins"]);
+    }
+    return plans.envNow("claude");
+  }), github: new GithubLogin(store, sources, project) };
   let port = options.port ?? 0;
   const toolsUrl = (attempt: string): string => `http://127.0.0.1:${port}/mcp/${agents.key(attempt)}`;
   // Shown on the start page while it lasts. The words never hold the sign-in.
@@ -264,6 +276,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   const answers = new Pages();
   const tools: ReturnType<typeof makeTools> = {
     ...(news === null ? {} : newsTools(news, tellNews)),
+    ...(connections === null ? {} : connectionTools(connections)),
     ...makeTools(engine, queue, project, plans, learning, previews, sources, closeSession, misfit, rulings, team, progress, planning, watch, live, shelf, accept, settings, finish),
     next_part: { about: "The next part of an answer that was too long for one. The part before it gives its name and number.", args: { answer: { type: "string", about: "the answer's name, such as whats_stuck-3" }, part: { type: "integer", about: "which part" } }, run: (a) => answers.part(a.answer, a.part) },
     // A thumbs up on a question the orchestrator asked is told at once, since it is a yes. On anything else it asks for nothing
@@ -311,7 +324,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   };
   /** The orchestrator is told what agents may do in the app, or it plans what none of them can. */
   const briefingNow = (): string => instructions("orchestrator", project, { orchestrator_decides: LEADS, owner_decides: OWNERS, code_rules: instructions("code-rules", project) },
-    `${goals()}${powersLine(store, powers)}${project.planning ? `\n${PLANS}` : ""}${project.preview?.about ? `\n\nOf the app itself, each agent is told: ${project.preview.about}` : ""}`);
+    `${goals()}${powersLine(store, powers)}${connections === null ? "" : connectorsLine(connections.claude)}${project.planning ? `\n${PLANS}` : ""}${project.preview?.about ? `\n\nOf the app itself, each agent is told: ${project.preview.about}` : ""}`);
   /** One line to the orchestrator is one turn of its own session, in a read-only copy of main. */
   const chat = async (effect: Row, signal: AbortSignal): Promise<void> => {
     const { text: line, question, decision, by, on } = JSON.parse(effect.data), likes = liked(), text = `${likes?.note ?? ""}${effect.starts > 1 ? CUT_OFF : ""}${line}`;
@@ -392,6 +405,8 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     sources.heard(type, ref);
     // One plan of a provider is used at a time, so nothing goes on being read on the last one after a switch.
     if (type === "plan.switched" || type === "plan.stopped") reader?.drop();
+    // Whoever signed in and started Claude again finds the connectors there.
+    if ((type === "plan.switched" || type === "plan.started") && ref === "claude") queueMicrotask(() => void connections?.claude.retry().catch((error) => console.error("connectors:", error)));
     if (type === "task.done") queueMicrotask(() => learning.taskDone());
     // The owner has answered, dismissed or closed something on a screen, so work that waited for that look may go on.
     if (["tour.answered", "tour.dismissed", "tour.closed"].includes(type)) queueMicrotask(() => store.tx(() => engine.looked(ref)));
@@ -494,7 +509,8 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     const { by, relay } = actorOf(store, request.headers, sent), tool = String(sent.tool), about = String(sent.args?.decision ?? sent.args?.task ?? sent.args?.swarm ?? sent.args?.batch ?? "");
     if (by !== "owner" && changesSetting(tool, sent.args)) throw new Refused(["only the owner changes a setting, on the Settings page"]);
     // What a thumb says, and which change to Hamlet goes, is asked of the owner's own hand.
-    if (by !== "owner" && ["take_back_change", "rate", "switch_power"].includes(tool)) throw new Refused([tool === "rate" ? "only the owner gives a thumb, on the page" : tool === "switch_power" ? "only the owner switches a power, with the switch on the page" : "only the owner takes a change to Hamlet back, with the button on its page"]);
+    if (by !== "owner" && ["take_back_change", "rate", "switch_power", "switch_connector"].includes(tool)) throw new Refused([tool === "switch_connector" ? "only the owner switches a connector, with the switch on the page" : tool === "rate" ? "only the owner gives a thumb, on the page" : tool === "switch_power" ? "only the owner switches a power, with the switch on the page" : "only the owner takes a change to Hamlet back, with the button on its page"]);
+    if (tool === "look_in_connector") throw new Refused(["only the orchestrator looks something up in a connector"]);
     if (tool === "release_change" && !ownersWord(by)) throw new Refused([`a session lets no change go by itself. ${PASS_ON}`]);
     if (tool === "answer" && relay?.line !== undefined) rulings.needNewerCard(about, sent.args?.answer, Number(relay.message));
     // Who sent it is noted just before the answer it belongs to, for the log of answers (answers.ts).
@@ -577,7 +593,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       return void response.writeHead(303, { ...HEADERS, Location: link }).end();
     }
     if (url.pathname === "/api/state") return json(response, 200, state());
-    if (url.pathname === "/api/settings") return json(response, 200, settings.page(Object.hasOwn(tools, "switch_power") ? powers : null));
+    if (url.pathname === "/api/settings") return json(response, 200, { ...settings.page(Object.hasOwn(tools, "switch_power") ? powers : null), connections: connections === null ? null : { claude: connections.claude.page(), github: connections.github.page() } });
     if (url.pathname === "/api/chat") {
       // What was said beside one part of the Progress screen.
       const on = url.searchParams.get("on");
@@ -742,6 +758,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       news?.stop();
       clearInterval(follow);
       plans.stop();
+      connections?.github.cancel();
       runner.halt();
       await running;
       await trying;

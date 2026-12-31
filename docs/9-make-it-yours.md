@@ -205,6 +205,8 @@ nothing about my code to any outside service. Show me it working on the practice
 
 ### Take tasks from somewhere else
 
+To have Hamlet read an issue that you name, [connect the service](3-your-project.md#connect-linear-and-other-services) instead. This is for a list of its tasks on the **Work** page.
+
 ```text
 Let Hamlet take tasks from LINEAR, as it does from GitHub Issues. Read the Source interface in
 src/sources.ts, then src/issues.ts and its tests, which are the example to follow. Write one new file for the

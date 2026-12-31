@@ -113,7 +113,7 @@ const App = {
     };
     const hub = {
       state, route, tryTo, say,
-      act: async (tool, args, label) => (await tryTo(() => ask("/api/do", { tool, args }))) && (say(`${label}: done`), true),
+      act: async (tool, args, label) => (await tryTo(() => ask("/api/do", { tool, args }))) && (label && say(`${label}: done`), true),
       title: (id) => state.value.tasks.find((t) => t.id === id)?.title ?? id,
       open: (link) => (link.kind === "page" ? ((finding.value = false), (links.value = []), (location.hash = link.id)) : (links.value = [...links.value, link])),
       find: () => (finding.value = true),

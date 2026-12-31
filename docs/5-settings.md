@@ -37,6 +37,7 @@ These work at once, with no restart, and outlast one:
 | **Work in your areas goes first** | Work under **What comes first** starts before quick changes |
 | **Do not ask you about screen changes nobody can see** | Skips the question when a second reader agrees that nothing on the screen changed |
 | **Tell me about new versions** | Looks once a day whether there is a newer Hamlet, and shows a card on **Today**. [What it sends](6-safety-and-cost.md#what-leaves-your-computer) |
+| **Connections** | [GitHub](3-your-project.md#connect-github) on the **Work** page, and [what Hamlet may look up](3-your-project.md#connect-linear-and-other-services) through your Claude account |
 | **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
 ![The Settings page: a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)

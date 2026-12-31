@@ -11,11 +11,19 @@ type Live = Readonly<{ steer: (text: string) => Promise<boolean> }>;
 
 /** Codex's own profile for a worker: its worktree and temp folder, none of the owner's credentials, and no network but for a builder
     reading `sites`. Without its proxy the site list would not hold, so the two are only ever turned on together. It is given at
-    launch, since the older sandbox setting, which cannot deny a read, would replace it. */
+    launch, since the older sandbox setting, which cannot deny a read, would replace it. The apps connected to the owner's ChatGPT
+    account are off: Codex has them on by default, and neither the profile nor its proxy holds what goes through them. */
 export function codexArgs(mode: WorkerCall["mode"], given: readonly string[] = [], secrets: readonly string[] = SECRETS): string[] {
   const sites = mode === "build" ? given : [];
   const rules = [...secrets.map((p) => `${JSON.stringify(p)}="deny"`), '":slash_tmp"="deny"'].join(",");
-  return ["app-server", "-c", 'default_permissions="harness"', "-c", `permissions.harness={extends="${mode === "build" ? ":workspace" : ":read-only"}",filesystem={${rules}},network=${sites.length > 0 ? `{enabled=true,mode="limited",domains={${sites.map((s) => `${JSON.stringify(s)}="allow"`).join(",")}}}` : "{enabled=false}"}}`, ...(sites.length > 0 ? ["-c", "features.network_proxy.enabled=true"] : [])];
+  return ["app-server", "-c", "features.apps=false", "-c", 'default_permissions="harness"', "-c", `permissions.harness={extends="${mode === "build" ? ":workspace" : ":read-only"}",filesystem={${rules}},network=${sites.length > 0 ? `{enabled=true,mode="limited",domains={${sites.map((s) => `${JSON.stringify(s)}="allow"`).join(",")}}}` : "{enabled=false}"}}`, ...(sites.length > 0 ? ["-c", "features.network_proxy.enabled=true"] : [])];
+}
+
+/** The tools of one thread: the harness's own, and none that the owner gave their own Codex, in its settings, the project's or a plugin.
+    Each server is switched off by its name, since an empty list of them would only be added to theirs. */
+function toolsOnly(theirs: unknown, ours: object): object {
+  if (theirs === null || typeof theirs !== "object") throw new Error("it did not say which MCP servers its settings hold, so none could be switched off");
+  return { "features.plugins": false, mcp_servers: { ...Object.fromEntries(Object.keys(theirs).map((name) => [name, { enabled: false }])), ...ours } };
 }
 
 const input = (text: string) => [{ type: "text", text, text_elements: [] }];
@@ -101,9 +109,10 @@ export function codexWorker(options: CodexOptions): Worker {
         const review = call.mode === "review";
         await ask("initialize", { clientInfo: { name: "harness", title: null, version: "0.1.0" }, capabilities: null });
         send({ method: "initialized" });
+        const { config: theirs } = await ask("config/read", { cwd: call.cwd });
         const shared = {
           cwd: call.cwd, approvalPolicy: "never", model: call.model ?? null,
-          config: review ? {} : { "mcp_servers.harness.url": options.toolsUrl(call.attempt), "mcp_servers.harness.default_tools_approval_mode": "approve" },
+          config: toolsOnly(theirs.mcp_servers, review ? {} : { harness: { url: options.toolsUrl(call.attempt), default_tools_approval_mode: "approve" } }),
         };
         const { thread } = call.session === null ? await ask("thread/start", shared) : await ask("thread/resume", { ...shared, threadId: call.session, excludeTurns: true });
         call.save(thread.id);

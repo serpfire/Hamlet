@@ -19,7 +19,7 @@ const word = (on: boolean): string => (on ? "on" : "off");
 
 /** The tools that change what is on the page, with the argument that makes it a change where they can also only tell. */
 const CHANGES: Readonly<Record<string, string | null>> = {
-  set_setting: null, undo_setting: null, skip_version: null, switch_power: null, use_plan: null, stop_plan: null,
+  set_setting: null, undo_setting: null, skip_version: null, switch_power: null, connect_github: null, show_github: null, switch_connector: null, use_plan: null, stop_plan: null,
   helper: "switch", focus_first: "state", undrawn_rule: "state", new_versions: "state",
 };
 export const changesSetting = (tool: unknown, args: any): boolean => typeof tool === "string" && Object.hasOwn(CHANGES, tool) && (CHANGES[tool] === null || Boolean(args?.[CHANGES[tool]!]));

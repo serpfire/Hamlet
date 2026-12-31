@@ -111,15 +111,25 @@ A deploy command runs **outside** the sandbox, with your own access, as if you h
 
 ## Connect GitHub
 
-With the [GitHub CLI](https://cli.github.com) signed in, the setup adds:
+Open **Settings**, and under **Connections** press **Connect** beside GitHub. Type the code it shows on GitHub's page. Your issues and pull requests are then on the **Work** page.
 
-```json
-"sources": ["issue", "pull"]
-```
-
-Your issues and pull requests are then on the **Work** page.
+It needs the [GitHub CLI](https://cli.github.com), which keeps the sign-in. When that is signed in already, the setup turns GitHub on for you, with `"sources": ["issue", "pull"]` in `harness.json`. The switch on **Settings** goes before what stands there.
 
 Hamlet starts no issue until you build it or [choose what comes first](2-everyday-use.md#work-from-github-issues).
+
+## Connect Linear and other services
+
+Hamlet can look things up in the connectors of your Claude account, such as an issue in Linear.
+
+1. On **Settings**, under **Connections**, pick one under **Add another**. It opens on Claude's page, where you add it and sign in.
+2. Come back to Hamlet, which finds it within a minute. If it does not, press **Look again**. Then switch it on.
+3. Name the thing in the chat: *Build LIN-123*.
+
+- **It only reads.** A tool of a connector that does not say of itself that it only reads is never used.
+- **Only the orchestrator can ask,** through a separate run of Claude that has no files and no commands. Builders and reviewers have no connector.
+- **It needs a Claude plan.** With an API key, Claude gives no connectors. In a Claude team, an owner may have to add it first.
+- Each look-up uses a little of your plan.
+- Issues in Linear are not listed on the **Work** page, and Hamlet does not mark them done.
 
 ## Tell every agent your rules
 

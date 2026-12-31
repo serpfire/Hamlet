@@ -5,6 +5,7 @@ import { overview, type Hand, type Overview, type Part } from "./areas.ts";
 import type { Engine } from "./engine.ts";
 import { Refused } from "./engine.ts";
 import { cleanEnv, run } from "./exec.ts";
+import { ON_GITHUB } from "./github-login.ts";
 import { issues } from "./issues.ts";
 import { oddSource, type TaskPlan } from "./plan.ts";
 import { looseEnds, type LooseEnd } from "./loose-ends.ts";
@@ -225,7 +226,7 @@ export function pulls(cwd: string, exec: Exec = cli): Source {
 const GROUPS: Readonly<Record<string, string>> = { issue: "Issues", bead: "Beads", pull: "Pull requests" };
 
 export class Sources {
-  readonly all: ReadonlyMap<string, Source>;
+  private readonly made: ReadonlyMap<string, Source>;
   private readonly engine: Engine;
   private readonly store: Store;
   private readonly queue: Queue;
@@ -241,12 +242,27 @@ export class Sources {
     this.project = repo.project;
     this.exec = exec;
     const makers = { issue: issues, bead: beads, pull: pulls };
-    this.all = new Map(this.project.sources.map((name) => [name, makers[name as keyof typeof makers](this.project.repo, exec)]));
+    this.made = new Map(Object.entries(makers).map(([name, make]) => [name, make(this.project.repo, exec)]));
+  }
+
+  /** Those in use: what harness.json names, as the owner changed it on the Settings page since. */
+  get all(): ReadonlyMap<string, Source> {
+    const given = this.project.sources, names = [...given, ...[...this.made.keys()].filter((name) => !given.includes(name))];
+    return new Map(names.map((name): [string, Source] => [name, this.made.get(name)!]).filter(([name]) => (this.store.setting(`source.${name}`) ?? (given.includes(name) ? "on" : "off")) === "on"));
+  }
+
+  /** Puts sources on the Work page or takes them off, at once and over a restart. */
+  turn(names: readonly string[], on: boolean, by: string): void {
+    this.store.tx(() => {
+      names.forEach((name) => this.store.set(`source.${name}`, this.project.sources.includes(name) === on ? null : on ? "on" : "off"));
+      this.store.event("sources.switched", names.join(), { on, by });
+      this.engine.schedule();
+    });
   }
 
   private source(name: string): Source {
     const found = this.all.get(name);
-    if (!found) throw new Refused([`${name} is not set up as a source here: add it to sources in harness.json`]);
+    if (!found) throw new Refused([`${name} is not set up as a source here: switch it on in Settings, under Connections, or add it to sources in harness.json`]);
     return found;
   }
 
@@ -636,7 +652,8 @@ export class Sources {
     const news: News | null = type === "task.started" ? "started" : type === "car.live" ? "landed" : null;
     if (news === null) return;
     const source = this.store.one("select source from tasks where id = ?", ref)?.source;
-    const pulls = news === "landed" && this.all.has("pull") ? this.store.all("select number from pulls where task = ? and hand = 0", ref).map((p) => `pull:${p.number}`) : [];
+    // While GitHub is switched off it cannot be told, and the owner reads that. One that was put up from here is merged there already.
+    const pulls = news === "landed" && (this.all.has("pull") || !this.store.one("select 1 from events where type = 'pull.opened' and ref = ?", ref)) ? this.store.all("select number from pulls where task = ? and hand = 0", ref).map((p) => `pull:${p.number}`) : [];
     // A pull request is told by its links alone, since `brings_pull` may have taken away the one that its source made.
     const own = source && !(news === "landed" && source.startsWith("pull:")) ? [source as string] : [];
     for (const item of new Set([...own, ...pulls])) {
@@ -653,14 +670,17 @@ export class Sources {
     const builtOn = this.store.all(`with recursive before(id) as (select needs from deps where task = ? union select d.needs from deps d join before b on d.task = b.id)
       select t.source from before b join tasks t on t.id = b.id where t.state = 'done' and t.source like ?`, effect.ref, `${name}:%`).map((r) => r.source.slice(name.length + 1));
     const car = this.store.one("select c.landed, t.title from tasks t left join cars c on c.task = t.id where t.id = ?", effect.ref)!;
+    // The owner may switch GitHub off while work from there waits. That work was asked for, so it goes on with no word to GitHub.
+    const quiet = news === "started" && ON_GITHUB.includes(name) && !this.all.has(name);
     let wrong: string | null = null;
     let last = false;
     try {
-      await this.source(name).tell(id.join(":"), news, news !== "landed" ? "Started" : name === "pull" ? this.landedWords(Number(id.join(":")), car.title) : `Landed${car.landed ? ` as ${car.landed.slice(0, 12)}` : ""}: ${car.title}`, builtOn);
+      if (!quiet) await this.source(name).tell(id.join(":"), news, news !== "landed" ? "Started" : name === "pull" ? this.landedWords(Number(id.join(":")), car.title) : `Landed${car.landed ? ` as ${car.landed.slice(0, 12)}` : ""}: ${car.title}`, builtOn);
     } catch (error) {
       wrong = (error as Error).message;
     }
     this.engine.finish(effect.key, () => {
+      if (quiet) this.store.event("source.not-told", effect.ref, { source, news, why: "GitHub is switched off in Settings, under Connections" });
       if (wrong === null) return;
       this.store.event("source.not-told", effect.ref, { source, news, why: wrong });
       if (tries < 3) this.engine.effect(`${effect.key}:${tries + 1}`, "tell", effect.ref, { source, news, tries: tries + 1 });

@@ -21,6 +21,7 @@ Agents run code on your computer. This page says what holds them, what does not,
 | Write outside their own copy, temp folders and package caches | No |
 | Push to GitHub, or commit | No |
 | Reach the internet from a command | No, unless you list the site in `internet` |
+| Look things up in a connector of your Claude account, such as Linear | Only the orchestrator, only to read, and only in those you switch on under **Connections** on **Settings** |
 | Run while you sleep | Yes, until the work is done or your plan runs out |
 | Start a GitHub issue you did not pick | No, unless you put its epic under [**What comes first**](2-everyday-use.md#work-from-github-issues). It then starts what that epic waits for too |
 
@@ -61,6 +62,8 @@ The key is in `~/.harness`. Delete the `.key` file there and start again to get 
 
 On a public repository anyone can write an issue, and an issue can hold instructions meant for an agent. Hamlet marks issues by people who cannot push, and never starts one by itself. **Read it before you build it.**
 
+The same goes for what a connector gives back: others may have written it, and the orchestrator is told to take it as information only. When agents may read websites, with `internet`, words like that could still mislead the orchestrator into putting something from a connector in the address of a page. Leave connectors that hold private things, such as your mail, off then.
+
 ## What leaves your computer
 
 | To | What | When |
@@ -69,6 +72,7 @@ On a public repository anyone can write an issue, and an issue can hold instruct
 | OpenAI | The same | Only if you use Codex |
 | GitHub | Your pushes, and what Hamlet says on issues | If your project is there |
 | GitHub | A request for Hamlet's public list of changes, once a day, and each hour after one that fails. Nothing about you or your work is in it | Unless you turn off **Tell me about new versions** on **Settings**, under **More** |
+| The services you connected to Claude | What the orchestrator looks up there, through your Claude account | Only those you switch on under **Connections** on **Settings** |
 | OpenRouter | The output of failed tests, and what the change touched | Only if you [keep a key](#paying-for-claude) named `hamlet-openrouter-api-key` |
 
 Nothing goes to the makers of Hamlet. There is no account and no tracking. The list of changes is on GitHub and not on a site of ours, so nobody here sees who reads it.

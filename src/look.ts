@@ -53,6 +53,13 @@ const FIND_MS = 20_000;
 /** What the browser says of work on a page that went elsewhere meanwhile. */
 const MOVED = /Execution context was destroyed|Cannot find context with specified id|interrupted by another navigation|net::ERR_ABORTED/;
 
+/** Whether the browser is closed, or is just closing: the work in it can fail a moment before it is known to be gone. */
+const closes = (browser: Browser): Promise<boolean> => new Promise((resolve) => {
+  if (!browser.isConnected()) return resolve(true);
+  const gone = (): void => (clearTimeout(timer), resolve(true)), timer = setTimeout(() => (browser.off("disconnected", gone), resolve(false)), 2000);
+  browser.once("disconnected", gone);
+});
+
 /** What a script can judge on a drawn page. Runs in the browser, so it uses nothing from this file. */
 function measure(minText: number): { blank: boolean; problems: string[]; blocks: string[] } {
   const seen = (e: Element): boolean => {
@@ -204,7 +211,9 @@ type Access = Readonly<{
   settings: () => BrowserContextOptions;
   /** How a preview is opened signed in, in the person's own browser. */
   front?: Front;
-  open: (context: BrowserContext, base: string, log: (did: Did) => void) => Promise<Readonly<{ origin: string; said: readonly string[] }>>;
+  /** `sent` says how many times this task's looks have been let make a request, in all its windows, so that `access` can cap it.
+      What is logged with no `why` counts, from that moment on. */
+  open: (context: BrowserContext, base: string, log: (did: Did) => void, sent: (what: string) => number) => Promise<Readonly<{ origin: string; said: readonly string[] }>>;
 }>;
 
 export class Looks {
@@ -262,12 +271,30 @@ export class Looks {
     return this.engine.store.one("select 1 from looks where task = ?", task) !== undefined && existsSync(this.repo.tree(task));
   }
 
-  private open(): Promise<Browser> {
-    this.browser ??= chromium.launch(browserAt(this.preview.browser)).catch((error: Error) => {
+  /** The one browser all looks share. */
+  private async open(): Promise<Browser> {
+    const known = (this.browser ??= chromium.launch(browserAt(this.preview.browser)).catch((error: Error) => {
       this.browser = null;
       throw error;
+    }));
+    const browser = await known;
+    if (browser.isConnected()) return browser;
+    // Another look may have replaced it already.
+    if (this.browser === known) {
+      this.browser = null;
+      this.engine.store.event("browser.replaced", "service", {});
+    }
+    return this.open();
+  }
+
+  /** Work on the task's app in the shared browser. When the browser closes under it, whatever then failed says nothing of the page. */
+  private async inBrowser<T>(task: string, work: (browser: Browser, port: number) => Promise<T>): Promise<T> {
+    const [{ port }, browser] = await Promise.all([this.server(task), this.open()]);
+    return work(browser, port).catch(async (error: Error) => {
+      if (!(await closes(browser))) throw error;
+      console.error("look: the browser closed during a look at", task, error.message.split("\n")[0].slice(0, 200));
+      throw new Refused(["the browser that takes the pictures closed while it was at work. That says nothing about your change, and this look is not counted. Do the same again: a new browser is opened for it"]);
     });
-    return this.browser;
   }
 
   /** A window on the task's app, signed in when the project has a way to. Everything it changes in the app is kept in the record. */
@@ -277,7 +304,8 @@ export class Looks {
     const way = await this.way(access), context = await browser.newContext({ ...options, ...way.settings() });
     let faults = 0;
     try {
-      const opened = await way.open(context, base, (did) => ((faults += did.fault ? 1 : 0), this.engine.store.event("look.acted", task, did)));
+      const opened = await way.open(context, base, (did) => ((faults += did.fault ? 1 : 0), this.engine.store.event("look.acted", task, did)),
+        (what) => this.engine.store.one("select count(*) n from events where type = 'look.acted' and ref = ? and json_extract(data, '$.what') = ? and json_extract(data, '$.why') is null", task, what)!.n);
       return { context, ...opened, faults: () => faults };
     } catch (error) {
       await context.close();
@@ -374,14 +402,17 @@ export class Looks {
 
   /** Takes one picture per size of each page asked for, and keeps them against the exact code they show. */
   async take(task: string, attempt: string, asks: readonly Ask[]): Promise<readonly Shot[]> {
-    const { sizes, scheme } = this.preview;
+    const { sizes } = this.preview;
     if (asks.length === 0 || asks.length * sizes.length > MOST) throw new Refused([`ask for 1 to ${Math.floor(MOST / sizes.length)} pages at a time`]);
     const bad = asks.filter((a) => typeof a?.path !== "string" || !a.path.startsWith("/") || a.path.startsWith("//"));
     if (bad.length > 0) throw new Refused(["a page is a path on this site, such as /reports"]);
     if (asks.some((a) => a.steps !== undefined && !(Array.isArray(a.steps) && a.steps.every(isStep)))) throw new Refused(["a step is a click, or a type with the field it goes into, or a wait_for or wait_gone with the words to wait for"]);
     const tree = await this.repo.snapshot(task), screen = await this.repo.drawn(task, tree, this.shows);
-    const [{ port }, browser] = await Promise.all([this.server(task), this.open()]);
-    const { store } = this.engine;
+    return this.inBrowser(task, (browser, port) => this.pictures(browser, port, task, attempt, asks, tree, screen));
+  }
+
+  private async pictures(browser: Browser, port: number, task: string, attempt: string, asks: readonly Ask[], tree: string, screen: string): Promise<readonly Shot[]> {
+    const { sizes, scheme } = this.preview, { store } = this.engine;
     const n = store.one("select count(distinct look) n from looks where task = ?", task)!.n + 1;
     // Counted for this try alone, so a task that is tried again, perhaps since looking did not work, can look again.
     // One this harness spoiled is not counted either, up to as many again, so no page can earn looks without end.
@@ -432,8 +463,11 @@ export class Looks {
 
   /** One picture of a page with a drawing laid over it where it was drawn. The page is not opened again: it is built from what
       was in the person's browser, with no script, and each thing on it is measured against where it stood there. */
-  async under(task: string, spot: Spot, top: Laid): Promise<Drawn> {
-    const [{ port }, browser] = await Promise.all([this.server(task), this.open()]);
+  under(task: string, spot: Spot, top: Laid): Promise<Drawn> {
+    return this.inBrowser(task, (browser, port) => this.laidOver(browser, port, task, spot, top));
+  }
+
+  private async laidOver(browser: Browser, port: number, task: string, spot: Spot, top: Laid): Promise<Drawn> {
     const { context, origin } = await this.window(browser, task, port, { viewport: { width: Math.min(5120, Math.max(200, Math.round(spot.width))), height: Math.min(4000, Math.max(200, Math.round(spot.height))) }, colorScheme: this.preview.scheme });
     try {
       const page = await context.newPage(), at = `${origin}${spot.path}`.split("#")[0];
@@ -510,8 +544,11 @@ export class Looks {
   }
 
   /** Which of these things are not in sight on their pages, by number. Each page is opened once, at the first size. */
-  async missing(task: string, things: readonly Readonly<{ path: string; on: string }>[], wait = FIND_MS): Promise<number[]> {
-    const [{ port }, browser] = await Promise.all([this.server(task), this.open()]);
+  missing(task: string, things: readonly Readonly<{ path: string; on: string }>[], wait = FIND_MS): Promise<number[]> {
+    return this.inBrowser(task, (browser, port) => this.absent(browser, port, task, things, wait));
+  }
+
+  private async absent(browser: Browser, port: number, task: string, things: readonly Readonly<{ path: string; on: string }>[], wait: number): Promise<number[]> {
     const [width, height] = this.preview.sizes[0].split("x").map(Number), missing: number[] = [];
     for (const [path, group] of Map.groupBy(things.map((t, n) => ({ ...t, n })), (t) => t.path)) {
       const { context, origin } = await this.window(browser, task, port, { viewport: { width, height }, colorScheme: this.preview.scheme });

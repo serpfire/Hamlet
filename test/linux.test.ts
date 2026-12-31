@@ -162,7 +162,7 @@ describe("on Linux", { skip: process.platform !== "linux" && "this is the way of
     git(dir, "init", "-q", "--bare", "-b", "main", "origin.git"), git(dir, "clone", "-q", "origin.git", "repo");
     const repo = join(dir, "repo");
     writeFileSync(join(repo, "a.txt"), "one"), git(repo, "add", "a.txt"), git(repo, "commit", "-qm", "x"), git(repo, "push", "-q", "origin", "HEAD:main");
-    const it = new Repo({ repo, work: join(dir, "work"), remote: "origin", main: "main", setup: [], room: {} } as never), { path } = await it.open("s/a", []);
+    const it = new Repo({ repo, work: join(dir, "work"), remote: "origin", main: "main", setup: [], follow: [], room: {} } as never), { path } = await it.open("s/a", []);
     for (const f of [".bashrc", "pages/[id]*.js"]) (mkdirSync(dirname(join(path, f)), { recursive: true }), writeFileSync(join(path, f), "", { mode: 0o444 }));
     writeFileSync(join(path, "empty.txt"), ""), writeFileSync(join(path, "b.txt"), "two");
     assert.deepEqual((await it.live("s/a")).map((f) => f.path).sort(), ["b.txt", "empty.txt"], "nor of what is shown of it");

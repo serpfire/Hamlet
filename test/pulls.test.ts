@@ -155,6 +155,43 @@ test("one that GitHub would not close by itself is no longer called untold once 
   assert.deepEqual([[...gh.closed.keys()], h.sources.attention()], [[7], []]);
 });
 
+test("one whose work lands while GitHub is switched off is said to be open still, and is closed once it is on and told again", async (t) => {
+  const { h, gh } = set(t, [pull(7)], { a: write("a.txt", "a") });
+  h.engine.createSwarm("s", "g", [{ ...task("a"), pull: "7" }]);
+  h.sources.turn(["pull"], false, "owner");
+  await h.runner.untilIdle();
+  assert.deepEqual([[...gh.closed.keys()], h.sources.untold().map((u) => u.item)], [[], ["pull:7"]]);
+  assert.match(h.sources.untold()[0].why, /switch it on in Settings/);
+  h.sources.turn(["pull"], true, "owner");
+  h.sources.tellAgain("pull:7");
+  await h.runner.untilIdle();
+  assert.deepEqual([[...gh.closed.keys()], h.sources.untold()], [[7], []]);
+});
+
+test("a task from a pull request that starts while GitHub is switched off goes on, and says that GitHub was not told", async (t) => {
+  const { h, gh } = set(t, [pull(7)], { a: write("a.txt", "a") });
+  h.engine.createSwarm("s", "g", [{ ...task("a"), source: "pull:7" }]);
+  h.sources.turn(["pull"], false, "owner");
+  await h.runner.untilIdle();
+  assert.equal(h.store.one("select state from tasks where id = 's/a'")!.state, "done");
+  const told = h.store.all("select data from events where type = 'source.not-told' and ref = 's/a'").map((e) => JSON.parse(e.data)).filter((e) => e.news === "started");
+  assert.deepEqual([told.map((e) => e.why), gh.calls], [["GitHub is switched off in Settings, under Connections"], []]);
+});
+
+test("one that Hamlet put up and GitHub merged asks for nothing while GitHub is switched off", async (t) => {
+  const r = rig(t, SETTINGS, { "x.txt": "0" }, { a: write("a.txt", "a") }), gh = github([pull(12, { state: "MERGED" })]);
+  const h = r.boot(":memory:", async (c, args, cwd) => (args[1] === "create" ? "https://github.com/o/r/pull/12\n" : gh.exec(c, args, cwd)));
+  h.queue.pause("to choose");
+  h.engine.createSwarm("s", "g", [task("a")]);
+  await h.runner.untilIdle();
+  await h.sources.open("s/a");
+  h.sources.turn(["pull"], false, "owner");
+  await h.sources.follow();
+  await h.runner.untilIdle();
+  assert.equal(h.store.one("select state from cars where task = 's/a'")!.state, "landed");
+  assert.deepEqual(h.sources.untold(), []);
+});
+
 test("a pull request that Hamlet put up itself is its own, and is not offered or taken again", async (t) => {
   const r = rig(t, SETTINGS, { "x.txt": "0" }, { a: write("a.txt", "a") }), at = join(r.dir, "h.db"), gh = github([pull(12)]);
   const exec: typeof gh.exec = async (c, args, cwd) => (args[1] === "create" ? "https://github.com/o/r/pull/12\n" : gh.exec(c, args, cwd));

@@ -1,5 +1,5 @@
 // The Settings page: pausing new work, what Hamlet may do, the logins and the last changes. All else is under one fold.
-import { inject, nextTick, onUnmounted, provide, ref, shallowRef, watch } from "/vue.js";
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from "/vue.js";
 import { Act, clock, Plans } from "/parts.js";
 
 /** Something that is on or off, with a button for each. `args` gives what each of them sends. */
@@ -50,9 +50,95 @@ const Theme = {
   template: `<section id="settings-theme"><h2>Theme</h2><div class="themes" role="group" aria-label="Theme"><button v-for="n in names" :key="n" :aria-pressed="now === n" @click="wear(n)">{{ say(n) }}</button><button :aria-pressed="now === 'system'" @click="wear('system')">Match this computer</button></div><p class="mute">For this browser. Match this computer changes between Navy and Daylight with its light and dark setting.</p></section>`,
 };
 
+/** Connectors that help with building software, each with its page in Claude's own directory, where it is added. */
+const MORE = [
+  ["Linear", "Issues and projects", "https://mcp.linear.app/", "fa50c30c-9f62-4f94-b851-217868185db6"],
+  ["Atlassian", "Jira and Confluence", "https://mcp.atlassian.com/", "11ba10d9-477b-4988-bd1c-90a7fa680dc1"],
+  ["ClickUp", "Tasks and projects", "https://mcp.clickup.com/", "aa5a2bca-4004-49ea-bc2b-978162587a3a"],
+  ["Notion", "Pages and databases", "https://mcp.notion.com/", "69f3a300-cc60-48c4-b237-dfac56530dbf"],
+  ["Google Drive", "Documents and files", null, "b89f7865-a755-4f86-8062-c3bd651740ce"],
+  ["Slack", "What was said in a channel", "https://mcp.slack.com/", "597f662f-36de-437e-836e-5a81013cbfbe"],
+  ["Figma", "Designs and their measures", "https://mcp.figma.com/", "c758d038-d8eb-4421-b426-9dd68dc7f84a"],
+  ["Sentry", "Errors in your live app", "https://mcp.sentry.dev/", "46d6322a-5f75-4822-b739-f49261805e9c"],
+].map(([name, about, at, id]) => ({ name, about, at, to: `https://claude.ai/directory/${id}` }));
+
+/** How long after a link to Claude's page was pressed coming back still looks for what was added. */
+const ADDING_MS = 10 * 60_000;
+
+/** What Hamlet reaches outside: GitHub through its own command, and the connectors of the Claude account. */
+const Connections = {
+  components: { Act, OnOff },
+  props: ["c"],
+  setup(props) {
+    const hub = inject("hub"), again = inject("again");
+    // The first time there is nothing to show, so it is read without being asked.
+    onMounted(async () => { if (props.c.github.state === null || !props.c.claude.read) if (await hub.act("read_connections", {}, "")) await again(); });
+    const usable = computed(() => props.c.claude.list.filter((k) => k.state === "ready" && k.reads)), allOn = computed(() => usable.value.every((k) => k.on));
+    const more = computed(() => MORE.filter((m) => !props.c.claude.list.some((k) => k.name === m.name || (m.at && k.url.startsWith(m.at)))));
+    // Adding one happens on Claude's page. Whoever comes back from there finds it here without looking again by hand.
+    const before = shallowRef(null), looking = ref(false), tried = ref(false);
+    const said = computed(() => {
+      if (looking.value) return "Looking for what you added…";
+      const was = (k) => before.value.find((b) => b.url === k.url), list = before.value ? props.c.claude.list : [], ready = usable.value.filter((k) => list.includes(k) && was(k)?.state !== "ready");
+      // One that was there before and stopped answering was not added now.
+      const off = ready.filter((k) => !k.on), on = ready.filter((k) => k.on), not = list.filter((k) => !was(k) && !ready.includes(k)), names = (some) => some.map((k) => k.name).join(" and ");
+      const found = [off.length && `${names(off)} can be used now. Switch ${off.length > 1 ? "them" : "it"} on below.`, on.length && `${names(on)} can be used now.`, not.length && `${names(not)} cannot be used yet. See why below.`].filter(Boolean);
+      if (found.length) return found.join(" ");
+      // What went wrong with the list is said above it.
+      return tried.value && !props.c.claude.lacks ? "Nothing new yet. If you have added one, press Look again." : "";
+    });
+    let since = 0, away = false, returned = false;
+    const leave = () => ([before.value, tried.value, since] = [props.c.claude.list, false, Date.now()]), left = () => (away = true);
+    const back = async () => {
+      if (document.hidden) return left();
+      // One return may be told of twice, and a look takes seconds: who left and came back during one gets another after it.
+      if (!away || !since) return;
+      away = false;
+      // More may be added from the page that is open there, so finding one does not end it.
+      if (Date.now() - since > ADDING_MS) return void ([since, tried.value] = [0, false]);
+      returned = true;
+      if (looking.value) return;
+      looking.value = true;
+      while (returned) {
+        returned = false;
+        if (await hub.act("read_connections", {}, "")) await again(), (tried.value = true);
+      }
+      looking.value = false;
+    };
+    onMounted(() => (document.addEventListener("visibilitychange", back), addEventListener("focus", back), addEventListener("blur", left)));
+    onUnmounted(() => (document.removeEventListener("visibilitychange", back), removeEventListener("focus", back), removeEventListener("blur", left)));
+    return { usable, allOn, more, said, out: { click: leave, auxclick: leave }, show: (state) => ({ state }), to: (url) => (state) => ({ connector: url, state }), PAGE: "https://claude.ai/customize/connectors", ALL: "https://claude.ai/directory" };
+  },
+  template: `<section id="settings-connections"><div class="head"><h2>Connections</h2><Act label="Look again" tool="read_connections" :args="{}" /></div>
+    <ul class="set">
+      <OnOff v-if="c.github.state === 'ready'" label="GitHub" :about="'Shows your open issues and pull requests on the Work page. Signed in as ' + c.github.who + '.'" :on="c.github.on" tool="show_github" :args="show" />
+      <li v-else class="setting"><div><h3>GitHub</h3>
+        <p v-if="c.github.signing">Open <a :href="c.github.signing.url" target="_blank" rel="noopener">GitHub's sign-in page</a> and enter this code: <strong class="mono">{{ c.github.signing.code }}</strong></p>
+        <p v-else-if="c.github.state === null" class="mute">Looking…</p>
+        <p v-else-if="c.github.state === 'elsewhere'" class="mute">This project is not on GitHub.</p>
+        <p v-else-if="c.github.state === 'no-gh'" class="mute">Install <a href="https://cli.github.com" target="_blank" rel="noopener">GitHub's command line tool</a> first, then look again.</p>
+        <p v-else-if="c.github.state === 'failed'" class="warn">GitHub could not be asked: {{ c.github.why }}</p>
+        <p v-else class="mute">Shows your open issues and pull requests on the Work page.</p></div>
+        <Act v-if="c.github.state === 'sign-in' || c.github.signing" :label="c.github.signing ? 'New code' : 'Connect'" tool="connect_github" :args="{}" :main="!c.github.signing" /></li>
+    </ul>
+    <div class="head"><h3>From your Claude account</h3><Act v-if="usable.length > 1" :key="String(allOn)" :label="allOn ? 'Turn all off' : 'Turn all on'" tool="switch_connector" :args="{ connector: 'all', state: allOn ? 'off' : 'on' }" /></div>
+    <p class="mute">Each is off until you switch it on, since some hold private things, such as your mail. Hamlet can then look things up there, and cannot change anything.</p>
+    <p v-if="c.claude.lacks === 'key'" class="mute">Hamlet pays by API key, and Claude gives connectors only to a Claude plan.</p>
+    <p v-else-if="c.claude.lacks === 'sign-in'" class="warn">Claude is not signed in to with a plan on this computer. <a href="#settings/logins">See Logins</a></p>
+    <p v-else-if="c.claude.lacks === 'failed'" class="warn">The list could not be read: {{ c.claude.why }}</p>
+    <p v-else-if="!c.claude.read" class="mute" role="status">Looking…</p>
+    <p role="status">{{ said }}</p>
+    <ul v-if="c.claude.list.length" class="set"><template v-for="k in c.claude.list" :key="k.url">
+      <OnOff v-if="k.state === 'ready' && k.reads" :label="k.name" :on="k.on" tool="switch_connector" :args="to(k.url)" />
+      <li v-else class="setting"><div><h3>{{ k.name }}</h3><p class="mute">{{ k.state === 'sign-in' ? "Needs a new sign-in on Claude's page." : k.state === 'ready' ? "Has nothing that only reads." : "Did not answer." }}</p></div><a v-if="k.state === 'sign-in'" class="button" :href="PAGE" target="_blank" rel="noopener" v-on="out">Sign in</a></li></template></ul>
+    <template v-if="c.claude.read && !c.claude.lacks"><h3>Add another</h3><p class="mute">Each opens on Claude's page. Add it there, then come back here.</p>
+      <ul class="addable"><li v-for="m in more" :key="m.name"><a :href="m.to" target="_blank" rel="noopener" v-on="out"><strong>{{ m.name }}</strong><span class="mute">{{ m.about }}</span></a></li></ul>
+      <p><a :href="ALL" target="_blank" rel="noopener" v-on="out">See all of Claude's connectors</a></p></template></section>`,
+};
+
 const WHO = { owner: "you", orchestrator: "Hamlet" }, FEW = 3;
 export const Settings = {
-  components: { Act, Agents, OnOff, Plans, Theme },
+  components: { Act, Agents, Connections, OnOff, Plans, Theme },
   setup() {
     const hub = inject("hub"), s = hub.state, x = shallowRef(null), all = ref(false);
     let asked = 0, shown = 0;
@@ -72,6 +158,7 @@ export const Settings = {
     <div v-for="i in x.ignored" :key="i.key" class="row"><p class="warn">{{ i.label }}: the stored value “{{ i.value }}” is not used, since {{ i.why }}. The usual one holds: {{ i.usual }}.</p><Act label="Clear it" tool="set_setting" :args="{ setting: i.key }" /></div>
     <section v-if="x.powers"><h2>What Hamlet may do by itself</h2><ul class="set"><OnOff v-for="p in x.powers" :key="p.power" :label="p.label" :on="p.on" tool="switch_power" :args="power(p.power)" /></ul></section>
     <section id="settings-logins"><div class="head"><h2>Logins</h2><Act label="Read the levels again" tool="refresh_plans" :args="{}" /></div><p class="mute">Hamlet uses the sign-in each command already has on this machine. Stop ends what that provider is doing now.</p><Plans /></section>
+    <Connections v-if="x.connections" :c="x.connections" />
     <Theme />
     <section><h2>Last changes</h2><p v-if="!x.history.length" class="mute">None yet. Logins are not listed here.</p>
       <ul v-else class="set"><li v-for="h in (all ? x.history : x.history.slice(0, FEW))" :key="h.seq" class="setting"><div><h3>{{ h.label }}: {{ h.was }} to {{ h.now }}</h3><p class="mute">{{ clock(h.at) }}{{ WHO[h.by] ? ", by " + WHO[h.by] : "" }}</p></div><Act v-if="h.undo" label="Undo" :aria-label="'Undo: ' + h.label" :tool="h.power ? 'switch_power' : 'undo_setting'" :args="h.power ? { power: h.power, state: h.was } : { change: h.seq }" /></li></ul>
