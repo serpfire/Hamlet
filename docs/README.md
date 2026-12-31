@@ -14,6 +14,7 @@ It is for Mac, Linux, and Windows with WSL2, and says so where they differ. Read
 | 8 | [Meet the agents](8-meet-the-agents.md) | You want to know who does what, or change what an agent is told | 4 min |
 | 9 | [Make it yours](9-make-it-yours.md) | You want other colors, a second computer, or something Hamlet does not do yet | 8 min |
 | 10 | [Linux and Windows](10-linux-and-windows.md) | You do not have a Mac | 5 min |
+| 11 | [Connectors](11-connectors.md) | You want to connect GitHub, Linear, Notion, Slack or another service | 4 min |
 
 ## Hamlet in one minute
 
@@ -29,6 +30,7 @@ about what is yours to decide.
 | **Task** | One small piece of work, for one agent |
 | **Swarm** | The tasks that together do what you asked for, and which waits on which |
 | **Orchestrator** | The agent you talk to in the chat. It plans and decides, and writes no code itself |
+| **Connector** | Claude's link to another service, such as Linear, in which Hamlet can [look things up](11-connectors.md) |
 | **Quick change** | One small change with no plan |
 | **Land** | To be pushed to your main branch |
 | **Batch** | The changes the land queue tests and pushes together |

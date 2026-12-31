@@ -13,9 +13,10 @@ Hamlet is a start to build on. This page says what you can change, and has promp
 | Reviews for one more thing, such as accessibility | [Add a reviewer](8-meet-the-agents.md#add-a-reviewer) | No |
 | Hamlet on your laptop, working on another computer | [More than one computer](#more-than-one-computer) | No |
 | Two projects at once | [Start each on its own port](#two-projects-at-once) | No |
+| Hamlet to read your issues in Linear or Jira, your pages in Notion, and more | [Add a connector](11-connectors.md) | No |
 | Agents that can look up your data | [Give them a lookup](#let-agents-look-something-up) | A small script |
 | A message when it needs you | [Prompt](#tell-me-when-it-needs-me) | Yes |
-| Tasks from Linear, Jira or Trello | [Prompt](#take-tasks-from-somewhere-else) | Yes |
+| A list of tasks from Linear, Jira or Trello on the **Work** page | [Prompt](#take-tasks-from-somewhere-else) | Yes |
 | Another coding agent | [Prompt](#add-another-coding-agent) | Yes |
 | Tests on a second computer | [Prompt](#run-tests-on-a-second-computer) | Yes |
 
@@ -205,7 +206,7 @@ nothing about my code to any outside service. Show me it working on the practice
 
 ### Take tasks from somewhere else
 
-To have Hamlet read an issue that you name, [connect the service](3-your-project.md#connect-linear-and-other-services) instead. This is for a list of its tasks on the **Work** page.
+To have Hamlet read an issue that you name, [add its connector](11-connectors.md#add-a-connector) instead. This is for a list of its tasks on the **Work** page.
 
 ```text
 Let Hamlet take tasks from LINEAR, as it does from GitHub Issues. Read the Source interface in

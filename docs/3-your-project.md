@@ -111,25 +111,17 @@ A deploy command runs **outside** the sandbox, with your own access, as if you h
 
 ## Connect GitHub
 
-Open **Settings**, and under **Connections** press **Connect** beside GitHub. Type the code it shows on GitHub's page. Your issues and pull requests are then on the **Work** page.
+To have your issues and pull requests on the **Work** page, [connect GitHub](11-connectors.md#connect-github) on **Settings**, under **Connections**.
 
-It needs the [GitHub CLI](https://cli.github.com), which keeps the sign-in. When that is signed in already, the setup turns GitHub on for you, with `"sources": ["issue", "pull"]` in `harness.json`. The switch on **Settings** goes before what stands there.
+When the [GitHub CLI](https://cli.github.com) is signed in already, the setup turns GitHub on for you, with `"sources": ["issue", "pull"]` in `harness.json`. The switch on **Settings** goes before what stands there.
 
 Hamlet starts no issue until you build it or [choose what comes first](2-everyday-use.md#work-from-github-issues).
 
 ## Connect Linear and other services
 
-Hamlet can look things up in the connectors of your Claude account, such as an issue in Linear.
+Hamlet can look things up in the connectors of your Claude account, such as Linear, Notion or Slack, so you can write *Build LIN-123* in the chat. Add them on **Settings**, under **Connections**. It only reads there, and each is off until you switch it on.
 
-1. On **Settings**, under **Connections**, pick one under **Add another**. It opens on Claude's page, where you add it and sign in.
-2. Come back to Hamlet, which finds it within a minute. If it does not, press **Look again**. Then switch it on.
-3. Name the thing in the chat: *Build LIN-123*.
-
-- **It only reads.** A tool of a connector that does not say of itself that it only reads is never used.
-- **Only the orchestrator can ask,** through a separate run of Claude that has no files and no commands. Builders and reviewers have no connector.
-- **It needs a Claude plan.** With an API key, Claude gives no connectors. In a Claude team, an owner may have to add it first.
-- Each look-up uses a little of your plan.
-- Issues in Linear are not listed on the **Work** page, and Hamlet does not mark them done.
+[Connectors](11-connectors.md) has the steps, what it can and cannot do, and what to do when one does not work.
 
 ## Tell every agent your rules
 
@@ -137,7 +129,7 @@ Hamlet can look things up in the connectors of your Claude account, such as an i
 "guides": { "rules": ["CLAUDE.md", "docs/style.md"] }
 ```
 
-Agents get these files in full. They do **not** read your `CLAUDE.md` by themselves, nor your own Claude Code settings, hooks or MCP servers: only what you list.
+Agents get these files in full. They do **not** read your `CLAUDE.md` by themselves, nor your own Claude Code settings, hooks or MCP servers: only what you list. Agents on Codex do not get its MCP servers and plugins, nor the apps of your ChatGPT account. The other settings of your Codex do count for them, and so does an `AGENTS.md`, your own or your project's.
 
 To tell one kind of agent something, such as only the reviewers, see [Meet the agents](8-meet-the-agents.md#tell-an-agent-something).
 

@@ -149,7 +149,7 @@ Who is at work, whether there is room for more, and how many tokens went where:
 
 **Numbers** opens with an audit: what matters most now, which bugs got past Hamlet, and where the time went. Below it stands how long a change takes from ready to live, and how busy your computer is:
 
-![The Numbers page, with the usual time for small changes and the load of the computer](images/numbers.png)
+![The Numbers page: how many bugs got past, how long a change takes, and the tokens for each task](images/numbers.png)
 
 Search finds words in tasks, swarms, the chat and more:
 
@@ -174,7 +174,7 @@ On **Swarms**, open one and press **Focus on this**. Until you press **Lift the 
 
 ## Work from GitHub issues
 
-On **Work**, tick what you want under **Ready to build** and press **Build 1 as a swarm**. Hamlet plans it, assigns the issue to you when it starts, and closes it when its change has landed.
+[Connect GitHub](11-connectors.md#connect-github) first, if **Work** shows no issues. Then tick what you want there under **Ready to build** and press **Build 1 as a swarm**. Hamlet plans it, assigns the issue to you when it starts, and closes it when its change has landed.
 
 ![The Work page, with one issue ready to build](images/work.png)
 
@@ -186,7 +186,7 @@ To change what it may start:
 |---|---|
 | Only what you pick | Leave **What comes first** empty, or take everything off it. What has begun carries on |
 | Nothing at all for now | Press **Pause all new work** on **Settings**. What you ask for waits too |
-| No issues on the page | Take `"issue"` out of `sources` in `harness.json`, and start Hamlet again |
+| No issues or pull requests on the page | Switch **GitHub** off on **Settings**, under **Connections** |
 
 <details>
 <summary>Issues that belong together or wait on each other</summary>
@@ -202,7 +202,7 @@ To change what it may start:
 <details>
 <summary>Pull requests</summary>
 
-With `"pull"` in `sources`, **Work** lists the open pull requests. **Take in** sends one through the same review and queue as everything else.
+With [GitHub connected](11-connectors.md#connect-github), **Work** lists the open pull requests. **Take in** sends one through the same review and queue as everything else.
 Hamlet also finds those whose change is on main already and offers to close them.
 
 </details>

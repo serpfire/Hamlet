@@ -50,6 +50,7 @@ It opens on a practice site, so nothing of yours is touched. Ask for something, 
 | [**Meet the agents**](docs/8-meet-the-agents.md) | Who does what, and how to change what each one is told |
 | [**Make it yours**](docs/9-make-it-yours.md) | Themes, more than one computer, and prompts for building what is missing |
 | [**Linux and Windows**](docs/10-linux-and-windows.md) | Set it up there, and what is different from a Mac |
+| [**Connectors**](docs/11-connectors.md) | Connect GitHub, and look things up in Linear, Notion, Slack and more |
 | [**What's new**](CHANGELOG.md) | What each update changed |
 
 ## What it looks like

@@ -22,22 +22,23 @@ Only `name`, `repo` and `work` are required. Paths are read from where the file 
 | `preview` | none | How to start your app, for live previews. [More](3-your-project.md#show-hamlet-your-screens) |
 | `deploys` | `[]` | What to run after a landing. [More](3-your-project.md#put-it-live) |
 | `guides` | none | Files of yours for the agents: every one gets those in `rules`, and may open those in `skills`. [More](3-your-project.md#tell-every-agent-your-rules) |
-| `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. Hamlet starts no issue [until you choose](2-everyday-use.md#work-from-github-issues) |
+| `sources` | `[]` | `"issue"` and `"pull"`, for GitHub. The **GitHub** switch on **Settings** goes before it. Hamlet starts no issue [until you choose](2-everyday-use.md#work-from-github-issues) |
 | `guide` | `{}` | The **Guide** page. `false` takes it away. With `first`, the words of a change to ask for, it also leads someone new through that change, and `then` is what it offers next. Today then leaves out a provider that nobody is signed in to |
 | `apiKeys` | `[]` | `["claude"]` to pay by API key. [More](6-safety-and-cost.md#paying-for-claude) |
 
 ## On the Settings page
 
-These work at once, with no restart, and outlast one:
+These work at once, with no restart, and outlast one. Those marked with * are under **More**, at the bottom of the page:
 
 | On the page | What it does |
 |---|---|
 | **Pause all new work** | Nothing new starts. What is going finishes and lands |
-| **Agents at once** | How many work side by side, from 1 to 30 |
-| **Work in your areas goes first** | Work under **What comes first** starts before quick changes |
-| **Do not ask you about screen changes nobody can see** | Skips the question when a second reader agrees that nothing on the screen changed |
-| **Tell me about new versions** | Looks once a day whether there is a newer Hamlet, and shows a card on **Today**. [What it sends](6-safety-and-cost.md#what-leaves-your-computer) |
-| **Connections** | [GitHub](3-your-project.md#connect-github) on the **Work** page, and [what Hamlet may look up](3-your-project.md#connect-linear-and-other-services) through your Claude account |
+| **Agents at once** * | How many work side by side, from 1 to 30 |
+| **Work in your areas goes first** * | Work under **What comes first** starts before quick changes |
+| **Do not ask you about screen changes nobody can see** * | Skips the question when a second reader agrees that nothing on the screen changed |
+| **Tell me about new versions** * | Looks once a day whether there is a newer Hamlet, and shows a card on **Today**. [What it sends](6-safety-and-cost.md#what-leaves-your-computer) |
+| **Logins** | How Claude and Codex are signed in to, and how much of each plan is left |
+| **Connections** | [GitHub](11-connectors.md#connect-github) on the **Work** page, and the [connectors](11-connectors.md#add-a-connector) of your Claude account, such as Linear |
 | **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
 ![The Settings page: a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)

@@ -21,7 +21,7 @@ Agents run code on your computer. This page says what holds them, what does not,
 | Write outside their own copy, temp folders and package caches | No |
 | Push to GitHub, or commit | No |
 | Reach the internet from a command | No, unless you list the site in `internet` |
-| Look things up in a connector of your Claude account, such as Linear | Only the orchestrator, only to read, and only in those you switch on under **Connections** on **Settings** |
+| Look things up in a [connector](11-connectors.md) of your Claude account, such as Linear | Only the orchestrator, only to read, and only in those you switch on under **Connections** on **Settings** |
 | Run while you sleep | Yes, until the work is done or your plan runs out |
 | Start a GitHub issue you did not pick | No, unless you put its epic under [**What comes first**](2-everyday-use.md#work-from-github-issues). It then starts what that epic waits for too |
 
