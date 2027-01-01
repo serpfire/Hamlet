@@ -21,6 +21,12 @@ export function onTheWay(state) {
   });
 }
 
+/** The stopped tasks, as how many have a card for the owner and how many do not. Without a card, Hamlet is about to look at it or waits for a time it set. */
+export function stopped(tasks, needs) {
+  const failed = tasks.filter((t) => t.state === "failed"), yours = failed.filter((t) => needs.some((n) => n.task === t.id)).length;
+  return [yours, failed.length - yours];
+}
+
 /** How many are in line, and apart from them how many were sent back. */
 export function counted(line) {
   const back = line.filter((c) => c.state === "ejected").length;
@@ -29,9 +35,13 @@ export function counted(line) {
 
 const UNLANDED = ["queued", "held", "ejected"], MOVING = ["running", "checking", "waiting"];
 
+/** The tasks of each swarm, sorted out once for each answer of Hamlet's: a list of many swarms asks for each of them. */
+const sortedOut = new WeakMap();
+const tasksOf = (swarm, tasks) => (sortedOut.get(tasks) ?? sortedOut.set(tasks, Map.groupBy(tasks, (t) => t.swarm)).get(tasks)).get(swarm) ?? [];
+
 /** What a swarm holds, counted once for its row, its page and what deleting it would do. Each task is in exactly one count. */
 export function tally(swarm, state) {
-  const all = state.tasks.filter((t) => t.swarm === swarm.id && t.state !== "dropped"), n = (f) => all.filter(f).length;
+  const all = tasksOf(swarm.id, state.tasks).filter((t) => t.state !== "dropped"), n = (f) => all.filter(f).length;
   const working = n((t) => MOVING.includes(t.state)), failed = n((t) => t.state === "failed"), open = n((t) => t.state === "open");
   const live = n((t) => t.state === "done" && t.car === "landed"), landing = n((t) => t.state === "done" && t.car === "batched"), line = n((t) => t.state === "done" && UNLANDED.includes(t.car));
   return { all: all.length, working, failed, open, live, landing, line, other: all.length - working - failed - open - live - landing - line };

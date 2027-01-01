@@ -48,10 +48,11 @@ export function clear(path: string): void {
 export type Ran = Readonly<{ code: number | null; out: string; stdout: string; ms: number; stopped: boolean }>;
 const KEEP = 200_000;
 
-/** Where Claude Code and Codex keep their sign-ins when the owner has moved their folders. They are told of it (cleanEnv), so an agent's command could look there. Behind a
-    link is where the thing is, and macOS goes by that. */
+/** A path, and where it leads: behind a link is where the thing is, and macOS goes by that. */
+const both = (p: string | undefined): string[] => (p?.startsWith("/") ? [...new Set([join(p), existsSync(p) ? realpathSync(p) : join(p)])] : []);
+
+/** Where Claude Code and Codex keep their sign-ins when the owner has moved their folders. They are told of it (cleanEnv), so an agent's command could look there. */
 const movedSignIns = ({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex }: NodeJS.ProcessEnv): string[] => {
-  const both = (p: string | undefined): string[] => (p?.startsWith("/") ? [...new Set([join(p), existsSync(p) ? realpathSync(p) : join(p)])] : []);
   return [...both(claude).flatMap((c) => [".credentials.json", ".claude.json", "history.jsonl"].map((f) => join(c, f))), ...both(codex)];
 };
 
@@ -67,16 +68,28 @@ export const SECRETS: readonly string[] = [...[
 
 /** The same, with the Windows drives of WSL, for a worker's own fence. A drive that holds the worktree itself stays open. */
 const DRIVES: readonly string[] = process.platform === "linux" ? windowsDrives(readFileSync("/proc/self/mountinfo", "utf8")) : [];
-export const secretsFor = (cwd: string): readonly string[] => [...SECRETS, ...DRIVES.filter((d) => !`${cwd}/`.startsWith(`${d}/`))];
+export const secretsFor = (cwd: string): readonly string[] => [...SECRETS, ...DRIVES.filter((d) => !`${cwd}/`.startsWith(`${d}/`)), ...shutTo(cwd)];
+
+/** Hamlet's own folder, with its keys, the yes to each model run and the cases of the exams. */
+export const ownHome = (env: NodeJS.ProcessEnv = process.env): string => env.HARNESS_HOME ?? join(homedir(), ".harness");
+/** Where the exams do past work again, each in a room of its own. */
+export const ROOMS = join(homedir(), ".hamlet-rooms.noindex");
+/** What else is shut to whoever works in `cwd`: Hamlet's own folder where it was moved, the rooms of the exams, and what HARNESS_SHUT names,
+    with a colon between two. An exam names there all that shows how the work ended. What holds `cwd` stays open, or nobody could work there. */
+export function shutTo(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const at = both(cwd), open = (p: string): boolean => at.some((c) => `${c}/`.startsWith(`${p}/`));
+  const rooms = existsSync(ROOMS) && both(ROOMS).some(open) ? readdirSync(ROOMS).map((n) => join(ROOMS, n)) : [ROOMS];
+  return [...new Set([env.HARNESS_HOME, ...rooms, ...(env.HARNESS_SHUT ?? "").split(":")].flatMap(both))].filter((p) => !open(p));
+}
 
 /** A command that runs code an agent wrote, fenced in: it cannot read those paths, writes only in `cwd`, temp folders and `also`, and
     reaches this machine alone unless `network`. It sees no other program's variables either, since an agent's process holds sign-ins
     that its own commands never see, and it cannot speak to a GitHub relay. Refused where nothing can fence it. */
 export function guarded(command: string, args: readonly string[], cwd: string, network = false, also: readonly string[] = [], never: readonly string[] = []): readonly [string, readonly string[]] {
-  if (process.platform === "linux") return fence(command, args, { open: [cwd, ...also], shut: never, secrets: SECRETS, network });
+  if (process.platform === "linux") return fence(command, args, { open: [cwd, ...also], shut: never, secrets: [...SECRETS, ...shutTo(cwd)], network });
   if (process.platform !== "darwin") throw new Error("agents' code cannot be run safely on this system");
   const open = [...new Set([cwd, tmpdir(), "/tmp", ...also.filter((p) => existsSync(p))].map((p) => realpathSync(p)))];
-  const rules = SECRETS.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
+  const rules = [...SECRETS, ...shutTo(cwd)].map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
   const writes = open.map((p) => `(subpath ${JSON.stringify(p)})`).join(" ");
   const net = network ? "" : '(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
   // Neither rule stops it alone: macOS gives out another program's variables while one of the two still allows it.

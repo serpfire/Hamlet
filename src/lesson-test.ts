@@ -3,8 +3,8 @@
 // split of its own. The split is even within the tasks that a trial of rules (trial.ts) gave its rules, within those it did not,
 // and within those outside it, so that neither test shows up in the other's result.
 import { createHash } from "node:crypto";
-import { LOOKS, verdict, type Verdict } from "./luck.ts";
-import { BY_TYPE, type Row, type Store } from "./store.ts";
+import { LOOKS, needed, verdict, type Verdict } from "./luck.ts";
+import { BY_TYPE, type Reader, type Row, type Store } from "./store.ts";
 
 /** Measures whose events name the task they belong to. The others belong to the land queue or to the planner, and no split of tasks can show them, so a lesson for one is not tested. */
 export const PER_TASK: readonly string[] = ["failed-attempts", "red-checks", "sent-back", "review-problems", "review-returns", "false-alarms", "questions-to-owner", "held-changes", "screen-questions", "agent-minutes", "review-minutes"];
@@ -14,9 +14,18 @@ const average = (list: readonly number[]): number => list.reduce((n, x) => n + x
 
 export type Joins = Readonly<{ task: string; attempt: string; first: boolean; resumed: boolean }>;
 /** What a look at a test found: tasks on each side, and what one of them cost. */
-export type Figures = Readonly<{ state: Verdict; each: number; with: number; without: number }>;
+export type Figures = Readonly<{ state: Verdict; each: number; with: number; without: number; /** The smallest fall that would most likely have been seen, as a share. Older ones have none. */ least?: number }>;
 /** What each task cost since an event, by its id (learn.ts). */
 export type PerTask = (measure: string, since: number) => ReadonlyMap<string, number>;
+
+/** The tasks within which a split is even: those that a trial of rules gave its rules, those it did not and those outside it, and of each the quick ones apart. */
+export function groupFor(store: Reader, task: string): string {
+  const trial = store.one("select json_extract(data, '$.has') has from events where ref = ? and type = 'trial.entered' order by seq desc limit 1", task);
+  return `${trial ? (trial.has === 1 ? "rules" : "no rules") : "no trial"}, ${store.one("select kind from tasks where id = ?", task)?.kind === "quick" ? "quick" : "planned"}`;
+}
+
+/** Whether the next task of a group gets what is tested. Of each two one does, and a coin of the test's own says which. With one coin for all, tests that began together would always go together, and could not be told apart. */
+export const coin = (test: number | string, task: string, has: number, not: number): boolean => (has === not ? createHash("sha256").update(`${test}:${task}`).digest()[0] % 2 === 0 : has < not);
 
 export class LessonTests {
   private readonly store: Store;
@@ -79,13 +88,11 @@ export class LessonTests {
   private join(task: string, lessons: readonly Row[]): Readonly<{ with: number[]; without: number[] }> {
     const { store } = this;
     if (lessons.length === 0) return { with: [], without: [] };
-    const trial = store.one("select json_extract(data, '$.has') has from events where ref = ? and type = 'trial.entered' order by seq desc limit 1", task);
-    const group = `${trial ? (trial.has === 1 ? "rules" : "no rules") : "no trial"}, ${store.one("select kind from tasks where id = ?", task)?.kind === "quick" ? "quick" : "planned"}`;
+    const group = groupFor(store, task);
     const before = store.all(`select data from events where ${BY_TYPE} and type = 'lesson.split' and json_extract(data, '$.group') = ?`, group).map((e) => JSON.parse(e.data));
     const has = lessons.filter(({ id }) => {
       const told = before.filter((b) => b.with.includes(id)).length, not = before.filter((b) => b.without.includes(id)).length;
-      // Of each two tasks in a group one is told, and a coin of the lesson's own says which. With one coin for all, lessons that began together would always go together, and could not be told apart.
-      return told === not ? createHash("sha256").update(`${id}:${task}`).digest()[0] % 2 === 0 : told < not;
+      return coin(id, task, told, not);
     }).map((m) => m.id as number);
     const split = { with: has, without: lessons.map((m) => m.id as number).filter((id) => !has.includes(id)) };
     store.event("lesson.split", task, { group, ...split });
@@ -118,10 +125,10 @@ export class LessonTests {
       const last: Figures | null = m.figures === null ? null : JSON.parse(m.figures), each = LOOKS.find((n) => n > (last?.each ?? 0));
       const got = each === undefined ? null : this.counts(m, each);
       if (each === undefined || got === null) return [];
-      const f: Figures = { state: verdict(got.was, got.now), each, with: average(got.now), without: average(got.was) };
+      const f: Figures = { state: verdict(got.was, got.now), each, with: average(got.now), without: average(got.was), least: needed(got.was, got.now) };
       const final = f.state !== "unsure" || each === LOOKS.at(-1), kept = f.state === "better";
       const numbers = `${m.measure}: ${f.with.toFixed(2)} a task in ${each} with it, ${f.without.toFixed(2)} in ${each} without`;
-      const words = kept ? "Kept, it helps" : f.state === "worse" ? "Made it worse, so it is retired" : final ? "No difference that luck would not explain, so it is retired" : `Can't tell yet, so the test goes on to ${LOOKS.at(-1)} tasks a side`;
+      const words = kept ? "Kept, it helps" : f.state === "worse" ? "Made it worse, so it is retired" : final ? `No difference that luck would not explain, so it is retired. ${f.least! > 0.99 ? "These tasks could not have shown any fall, since it happens too seldom" : `Only a fall of about ${Math.round(100 * f.least!)}% or more would most likely have been seen`}` : `Can't tell yet, so the test goes on to ${LOOKS.at(-1)} tasks a side`;
       this.store.tx(() => {
         this.store.run("update memory set figures = ?, tested = ? where id = ?", JSON.stringify(f), final ? f.state : "on", m.id);
         if (final) this.store.run("update memory set helped = ?, before = ?, after = ? where id = ?", kept ? 1 : 0, f.without, f.with, m.id);

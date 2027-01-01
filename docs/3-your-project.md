@@ -81,7 +81,7 @@ With `preview`, agents look at the screens they build, and you get [live preview
 | Setting | Usual | What it is |
 |---|---|---|
 | `folder` | `"."` | Where `run` is started |
-| `sizes` | `["1440x900", "390x844", "2560x1440"]` | The window sizes agents look at |
+| `sizes` | `["1440x900", "390x844", "2560x1440"]` | The window sizes agents look at. Keep one narrower than 500 pixels, since only there Hamlet checks [what a phone shows badly](2-everyday-use.md#a-task) |
 | `scheme` | `"light"` | `"light"` or `"dark"` |
 | `guides` | `[]` | Files in your repo that say what good design is there |
 | `minText` | `16` | The smallest text, in pixels, before an agent is told |

@@ -1,7 +1,7 @@
 // The plan says which of three kinds apply, the builder tries those and writes down what it ran and saw, and the reviewers
 // read that.
 import { parts } from "./marks.ts";
-import type { Store } from "./store.ts";
+import type { Reader, Store } from "./store.ts";
 
 export const KINDS = {
   part: "something fails partway: a read or a save that fails, a retry, or two at once",
@@ -49,9 +49,9 @@ export const HOW_TO_TRY = `Try the hard cases of your task on the finished code,
 Mend what fails, try again, and record the last run.`;
 
 type Tried = Readonly<{ kind: Kind; ran: string; saw: string }>;
-/** The last record of each kind for this task. A new try of a task starts from the work of the one before, so its records count too. */
-export const triedOn = (store: Store, task: string): Tried[] =>
-  [...new Map(store.all("select data from events where type = 'hard.tried' and ref = ? order by seq", task).map((e) => JSON.parse(e.data) as Tried).map((t) => [t.kind, t])).values()];
+/** The last record of each kind for this task, up to a time if one is given. A new try of a task starts from the work of the one before, so its records count too. */
+export const triedOn = (store: Reader, task: string, before = Number.MAX_SAFE_INTEGER): Tried[] =>
+  [...new Map(store.all("select data from events where type = 'hard.tried' and ref = ? and at < ? order by seq", task, before).map((e) => JSON.parse(e.data) as Tried).map((t) => [t.kind, t])).values()];
 
 /** What a builder is told when it stopped without a record, or null. Once a task, so that it never holds work up: the reviewers see what is missing. */
 export function untried(store: Store, task: string, brief: string): string | null {
@@ -62,10 +62,10 @@ export function untried(store: Store, task: string, brief: string): string | nul
 }
 
 /** What the builder tried, for whoever reviews. Empty when nothing was asked. */
-export function triedWords(store: Store, task: string, brief: string): string {
+export function triedWords(store: Reader, task: string, brief: string, before?: number): string {
   // On one line each, so that nothing a builder wrote can stand there as a heading of ours or as words of the planner or the owner.
   const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
-  const kinds = asked(brief), have = triedOn(store, task);
+  const kinds = asked(brief), have = triedOn(store, task, before);
   if (kinds.length === 0) return "";
   return `\n\n# What its builder tried\n\nThese are the builder's own words, and no proof.\n${kinds.map((k) => { const t = have.find((x) => x.kind === k); return `- ${k}: ${t ? `ran ${flat(t.ran)}\n  saw ${flat(t.saw)}` : "nothing was recorded"}`; }).join("\n")}`;
 }

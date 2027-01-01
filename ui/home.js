@@ -3,9 +3,9 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, wa
 import { Columns } from "/columns.js";
 import { useWords, Walk, walkOf } from "/guide.js";
 import { Go, Rich } from "/links.js";
-import { Act, BATCH, between, Decision, Eye, long, Plans, Preview, size, Tag } from "/parts.js";
+import { Act, BATCH, between, Decision, ENDED, Eye, long, Plans, Preview, size, Tag } from "/parts.js";
 import { openScreens } from "/steps.js";
-import { counted, onTheWay, shown, turnName } from "/standing.js";
+import { counted, onTheWay, shown, stopped, turnName } from "/standing.js";
 import { Composer, Lines, Said, Working } from "/write.js";
 
 const RANGES = [["Today", 0], ["Yesterday", 1], ["7 days", 6], ["30 days", 29]];
@@ -47,13 +47,13 @@ const Progress = {
     return { s, swarms: computed(() => s.value.swarms.filter((w) => w.state !== "done" && !w.hidden).map((w) => {
       const all = s.value.tasks.filter((t) => t.swarm === w.id && t.state !== "dropped"), n = (f) => all.filter(f).length;
       const landed = n((t) => t.car === "landed"), landing = n((t) => t.car === "batched"), built = n((t) => t.state === "done") - landed;
-      const busy = n((t) => ["running", "checking", "waiting"].includes(t.state)), bad = n((t) => t.state === "failed");
-      const words = [[landed, "landed"], [built, "built"], [busy, "being worked on"], [bad, "need help"], [all.length - landed - built - busy - bad, "to start"]].filter(([x]) => x > 0).map(([x, what]) => `${x} ${what}`).join(", ");
-      return { ...w, all: all.length, landed, built, busy, bad, words, step: landing > 0 && live.value ? `${landing} of them ${landing === 1 ? "is" : "are"} on the way in: ${(BATCH[live.value.state] ?? live.value.state).toLowerCase()}.` : "" };
+      const busy = n((t) => ["running", "checking", "waiting"].includes(t.state)), [yours, bad] = stopped(all, s.value.needs);
+      const words = [[landed, "landed"], [built, "built"], [busy, "being worked on"], [yours, yours === 1 ? "needs you" : "need you"], [bad, "stopped (Hamlet is on it)"], [all.length - landed - built - busy - yours - bad, "to start"]].filter(([x]) => x > 0).map(([x, what]) => `${x} ${what}`).join(", ");
+      return { ...w, all: all.length, landed, built, busy, bad: yours + bad, words, step: landing > 0 && live.value ? `${landing} of them ${landing === 1 ? "is" : "are"} on the way in: ${(BATCH[live.value.state] ?? live.value.state).toLowerCase()}.` : "" };
     })) };
   },
-  template: `<section v-if="swarms.length"><h2><a href="#swarms">In progress</a></h2><p v-if="s.focus" class="warn">Only {{ s.focus }} starts and lands now.</p>
-      <article v-for="w in swarms" :key="w.id" class="card swarm"><a :href="'#swarms/' + w.id" class="goal">{{ w.goal }}</a>
+  template: `<section v-if="swarms.length"><h2><a href="#work/swarms">In progress</a></h2><p v-if="s.focus" class="warn">Only {{ s.focus }} starts and lands now.</p>
+      <article v-for="w in swarms" :key="w.id" class="card swarm"><a :href="'#work/swarms/' + w.id" class="goal">{{ w.goal }}</a>
         <div class="bar" role="img" :aria-label="w.words"><i class="d" :style="{ flex: w.landed }"></i><i class="b" :style="{ flex: w.built }"></i><i class="r" :style="{ flex: w.busy }"></i><i class="f" :style="{ flex: w.bad }"></i><i :style="{ flex: w.all - w.landed - w.built - w.busy - w.bad }"></i></div>
         <p><strong>{{ w.landed + w.built }} of {{ w.all }}</strong> built<template v-if="w.state === 'paused'">, paused</template></p><p class="mute">{{ w.words }}. {{ w.step }}</p></article></section>`,
 };
@@ -70,12 +70,12 @@ const Need = {
       const c = way.value;
       const sent = c ? await hub.act(c.tool, { ...c.args, [c.needs]: words }, c.label)
         : props.n.decision ? await hub.act("answer", { decision: props.n.decision, answer: words }, "Answer")
-        : (await hub.write("chat", `${about()}\n\n${words}`)) && (hub.say("Sent to Hamlet. Its reply comes in the chat."), true);
+        : (await hub.write("chat", `${about()}\n\n${words}`, undefined, props.n.request)) && (hub.say("Sent to Hamlet. Its reply comes in the chat."), true);
       if (sent) (clear(), (way.value = null));
     };
     const press = (c) => {
       if (c.needs) return void ((way.value = c), box.value.$el.querySelector("textarea").focus());
-      return c.open ? hub.open(c.open) : hub.write("chat", c.say);
+      return c.open ? hub.open(c.open) : hub.write("chat", c.say, undefined, props.n.request);
     };
     return { text, way, box, send, press };
   },
@@ -202,6 +202,7 @@ const System = {
     const live = computed(() => s.value.batches.find((b) => !["done", "split", "failed"].includes(b.state)));
     const moving = (t) => ["running", "checking", "waiting"].includes(t.state);
     return {
+      ended: computed(() => s.value.plans.filter((p) => p.active && ENDED.test(p.note ?? ""))),
       hub, s, between, counted, turnName, speed, long, NAMES, live, size, BATCH, memory: computed(() => s.value.sessions.reduce((n, p) => n + p.memory, 0)),
       session: (t) => s.value.sessions.find((p) => p.ref.startsWith(`${t.id}#`)),
       // One that waits for an answer comes first: it is the one that can be helped.
@@ -212,14 +213,14 @@ const System = {
       signing: computed(() => walkOf(s.value)?.name === "sign-in"),
     };
   },
-  template: `<section><div class="head"><h2>Working now</h2><a href="#agents">{{ s.sessions.length === 1 ? "1 session" : s.sessions.length + " sessions" }}, {{ size(memory) }}</a></div>
+  template: `<section><div class="head"><h2>Working now</h2><a href="#work/room">{{ s.sessions.length === 1 ? "1 session" : s.sessions.length + " sessions" }}, {{ size(memory) }}</a></div>
       <p v-if="s.noGithub" class="warn">Agents cannot use GitHub: {{ s.noGithub }}</p><p v-if="s.crowded" class="warn">New tasks wait: {{ s.crowded }}.</p><p v-if="s.testsWait" class="warn">{{ s.testsWait.runs === 1 ? "1 test run waits" : s.testsWait.runs + " test runs wait" }} for room: {{ s.testsWait.why }}.</p>
       <p v-if="!busy.length" class="empty">No agent is working.</p><ul v-else class="lines"><li v-for="t in busy" :key="t.id"><Go :to="{ kind: 'task', id: t.id }">{{ t.title }}</Go><p class="mute"><Tag :state="t.show" /> {{ NAMES[t.provider] ?? t.provider }}, <template v-if="session(t)">for {{ long(s.now - session(t).since) }}</template><template v-else>turn {{ t.turns }}</template><template v-if="asks(t)">, <a href="#today">answer it</a></template><template v-else-if="session(t)">, <Go :to="{ kind: 'session', id: session(t).ref }">watch</Go></template></p><p v-if="t.said" class="doing">{{ t.said }}</p></li></ul></section>
-    <section><div class="head"><h2><a href="#queue">Land queue</a></h2><span class="mute">{{ counted(line) }}</span></div>
+    <section><div class="head"><h2><a href="#work/time">Landing</a></h2><span class="mute">{{ counted(line) }}</span></div>
       <p v-if="s.paused !== null" class="warn">Paused: {{ s.paused.split("\\n")[0] }}</p><p v-if="s.frozen !== null" class="warn">Deploys are frozen: {{ s.frozen }}</p>
       <p v-if="!live && !line.length" class="empty">Nothing is waiting to land.</p><ul v-else class="lines">
-        <li v-for="(l, i) in s.when.legs" :key="i"><a href="#queue">{{ turnName(i, s) }}: {{ l.tasks.length }} {{ l.tasks.length === 1 ? "change" : "changes" }}</a><p v-if="i === 0 && live" class="going">{{ BATCH[live.state] }}</p><p v-if="l.early !== null" class="mute">Likely live {{ between(l.early, l.late) }}</p></li></ul></section>
-    <section v-if="!signing"><div class="head"><h2><a href="#settings/logins">Plans</a></h2><a href="#settings/logins" class="mute">Read in full</a></div><Plans brief /></section>
+        <li v-for="(l, i) in s.when.legs" :key="i"><a href="#work/time">{{ turnName(i, s) }}: {{ l.tasks.length }} {{ l.tasks.length === 1 ? "change" : "changes" }}</a><p v-if="i === 0 && live" class="going">{{ BATCH[live.state] }}</p><p v-if="l.early !== null" class="mute">Likely live {{ between(l.early, l.late) }}</p></li></ul></section>
+    <section v-if="!signing"><div class="head"><h2><a href="#settings/logins">Plans</a></h2><a href="#settings/logins" class="mute">Read in full</a></div><p v-for="p in ended" :key="p.provider + p.name" class="warn" role="status">{{ NAMES[p.provider] ?? p.provider }} has to be signed in to again. <a href="#settings/logins">See Logins</a></p><Plans brief /></section>
     <section v-if="speed?.length"><h2><a href="#numbers">Ready to live, last 7 days</a></h2><div class="figures"><div v-for="j in speed" :key="j.size"><p class="big">{{ long(j.typical) }}</p><p class="mute">{{ j.size }}, typical of {{ j.changes }}</p></div></div></section>`,
 };
 

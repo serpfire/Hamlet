@@ -1,4 +1,4 @@
-// The Work page in a real browser, against a GitHub that takes its time: what the owner presses says at once, and in sight, what comes of it.
+// The To sort page in a real browser, against a GitHub that takes its time: what the owner presses says at once, and in sight, what comes of it.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -9,7 +9,7 @@ import { chrome } from "./chrome.ts";
 
 const ROOT = join(import.meta.dirname, ".."), LIBS = join(ROOT, "node_modules");
 const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><body><main id="app"></main><script type="module">
-import { createApp, ref } from "/vue.js"; import { Work } from "/work.js"; import { ask } from "/parts.js";
+import { createApp, ref } from "/vue.js"; import { Sort as Work } from "/lists.js"; import { ask } from "/parts.js";
 const said = [], app = createApp({ components: { Work }, setup: () => ({ on: (window.on = ref(true)) }), template: '<Work v-if="on" />' });
 app.provide("hub", { state: ref({}), title: (t) => t, say: (text) => said.push(text), read: (path) => ask(path).catch(() => null), tryTo: async (work) => { try { await work(); return true; } catch { return false; } } });
 app.mount("#app");</script></body></html>`;
@@ -73,7 +73,7 @@ for (const width of [1300, 390]) {
     await next();
     await inSight(page, "Closing 2 of 4 on GitHub");
     // The one that is closed is gone at once, and not only when all are.
-    await page.getByRole("button", { name: "Already on main 3" }).waitFor();
+    await page.getByRole("heading", { name: "Already on main 3" }).waitFor();
     await page.getByText("This closes 4 pull requests").waitFor();
     // The mouse still rests on the button that was pressed, and what it says has to be read there.
     const [ink, paper] = await page.locator(".card button.main").evaluate(async (b) => (await Promise.all(b.getAnimations().map((a) => a.finished)), [getComputedStyle(b).color, getComputedStyle(b).backgroundColor]));
@@ -132,15 +132,6 @@ test("one closed from far down the open list says so in sight", async (t) => {
   await inSight(page, "24 is closed on GitHub");
 });
 
-test("a link to a part of the page brings that part to the top and marks it", async (t) => {
-  const { page } = await work(t, 1300);
-  await page.getByRole("navigation", { name: "On this page" }).getByRole("button", { name: "Not started 12" }).click();
-  const head = page.getByRole("heading", { name: "Not started" });
-  await page.waitForFunction(() => { const y = [...document.querySelectorAll("h3")].find((h) => h.textContent === "Not started")!.getBoundingClientRect().top; return y > 60 && y < 160; });
-  assert.ok(await head.evaluate((h) => h === document.activeElement));
-  assert.equal(await page.locator('.on-page [aria-current="location"]').innerText(), "Not started 12");
-});
-
 test("another press while the card is open leaves its count alone, and one taken in moves at once, whatever the next read says", async (t) => {
   const { page, next, fail } = await work(t, 1300);
   await page.getByRole("button", { name: "Close all 4 on GitHub" }).click();
@@ -149,9 +140,9 @@ test("another press while the card is open leaves its count alone, and one taken
   await inSight(page, "Taking in 1 of 1");
   await page.getByText("This closes 4 pull requests on GitHub").waitFor();
   await next();
-  await inSight(page, "300 is taken in, and now under Being worked on");
-  await page.getByRole("button", { name: "Being worked on 1" }).waitFor();
-  await page.getByRole("button", { name: "Not started 11" }).waitFor();
+  await inSight(page, "300 is taken in, and now under Building on the board");
+  await page.getByText("Being worked on 1").waitFor();
+  await page.getByRole("heading", { name: "Not started 11" }).waitFor();
 });
 
 test("a kind of button with a look of its own under the mouse keeps it", async (t) => {
@@ -248,7 +239,7 @@ test("one that failed is read again at once, also while others wait", async (t) 
   // A read in the middle of a take says that it is being taken in, so its row has no button.
   set("300", "planned");
   await page.getByRole("button", { name: "Read again" }).click();
-  await page.getByRole("button", { name: "Being worked on 1" }).waitFor();
+  await page.getByText("Being worked on 1").waitFor();
   set("300", "none");
   await next();
   await inSight(page, "Taking in 2 of 2");

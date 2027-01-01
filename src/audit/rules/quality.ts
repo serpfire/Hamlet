@@ -1,4 +1,4 @@
-import type { Landing } from "../facts.ts";
+import { type Landing, UNREAD } from "../facts.ts";
 import { ENOUGH, costliest, facts, landing, total, type Rule } from "../rule.ts";
 
 const HOUR = 3_600_000;
@@ -6,11 +6,12 @@ const HOUR = 3_600_000;
     at the end, so the newest changes can look a little better than they are. */
 export const WATCHED = 48 * HOUR;
 const YOUNG = "A change is watched for 48 hours first, and none in this time has been. A longer time shows it.";
-const LEAST = 3, SHARE = 0.4;
+/** A change brought a bug when it wrote this many of the lines its repair replaced, and this share of them. */
+export const LEAST = 3, SHARE = 0.4;
 /** Words by which a task says that something in the app is wrong, near the start of its brief. */
-const FAULT = /\bbug\b|\blive fault\b|\bthe faults?\b|\b(small|same) faults?\b|what is wrong|wrong figures|\bcause[,.:]|safety (stop|limit)/i;
+export const FAULT = /\bbug\b|\blive fault\b|\bthe faults?\b|\b(small|same) faults?\b|what is wrong|wrong figures|\bcause[,.:]|safety (stop|limit)/i;
 /** A review had seen it already, so it did not get past. */
-const SEEN = /\bfindings? \d{3,}|\breviews? (of .{1,60} )?(left|found)|rated minor|findings below/i;
+export const SEEN = /\bfindings? \d{3,}|\breviews? (of .{1,60} )?(left|found)|rated minor|findings below/i;
 
 /** The bugs that got past, each once, with the landing that brought it: the one that wrote most of the lines the fix replaced. */
 export function escapes(landings: readonly Landing[]): Readonly<{ fix: Landing; from: Landing }>[] {
@@ -33,7 +34,7 @@ export default {
   definition: `Bugs that got past Hamlet, for every 100 changes that landed. One counts when a later task says that something is wrong, was asked for within 48 hours after a change landed, and at least ${100 * SHARE}% of the app's lines it replaced, and no fewer than ${LEAST}, were written by that change. What a review had listed already does not count. Only changes that landed at least 48 hours before the end are counted. It is a lower limit: a bug nobody reported, or a mend that only adds lines, is not seen, and one asked for just before the end may not have landed yet.`,
   read: ({ landings, from, to }) => {
     const figure = { value: null, unit: "per 100" as const, of: 0 };
-    if (landings === null) return { figure: { ...figure, note: "The history of the app could not be read." } };
+    if (landings === null) return { figure: { ...figure, note: UNREAD } };
     const watched = landings.filter((l) => l.at >= from && l.at < to - WATCHED), of = new Set(watched.map((l) => l.task)).size;
     if (of === 0) return { figure: { ...figure, note: YOUNG } };
     const inTime = new Set(watched.map((l) => l.sha)), bugs = escapes(landings).filter((e) => inTime.has(e.from.sha));
@@ -51,6 +52,6 @@ export default {
     { says: "two lines are too few to go by", facts: counted({ ...mended, out: 2, wrote: { 1: 2 } }), want: { bugs: [] } },
     { says: "what the review had listed did not get past", facts: counted({ ...mended, listed: true }, { ...mended, sha: "3", task: "b/x", words: "Mend the bug\nFindings 101 and 102." }), want: { bugs: [] } },
     { says: "a change that landed under 48 hours before the end is left out", facts: { ...counted(mended), to: 49 * HOUR }, want: { figure: { value: null, unit: "per 100", of: 0, note: YOUNG } } },
-    { says: "without the app's history it is not measured", facts: facts({ landings: null }), want: { figure: { value: null, unit: "per 100", of: 0, note: "The history of the app could not be read." } } },
+    { says: "without the app's history it is not measured", facts: facts({ landings: null }), want: { figure: { value: null, unit: "per 100", of: 0, note: UNREAD } } },
   ],
 } satisfies Rule;

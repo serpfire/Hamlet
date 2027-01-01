@@ -10,6 +10,7 @@ import type { Learning } from "../src/learn.ts";
 import { PlanReader } from "../src/plan-reader.ts";
 import { asked } from "../src/hard.ts";
 import { HEAD, SAME, withoutLists } from "../src/marks.ts";
+import { checkFlags } from "../src/missed.ts";
 import { newBrief, Planning } from "../src/planning.ts";
 import type { Plans } from "../src/plans.ts";
 import { readProject } from "../src/project.ts";
@@ -112,6 +113,18 @@ test("only the orchestrator can say that a task is meant to change nothing, and 
   assert.equal((await r.call("plan_rules", { rule: "bites", switch: "off" })).figures.tests_run_without_the_change.tasks_tried, 0);
 });
 
+test("a check against a kind of bug is built only once that kind kept getting past, and its task is known for it", async (t) => {
+  const r = rig(t, { missed: 5 }), ask = { kind: "fail-late", ask: "Fail each call once." };
+  await assert.rejects(r.call("build_check", ask), /often enough/);
+  r.store.event("missed.ended", "s/a", { verdict: "proven", kind: "fail-late", by: "c".repeat(40), from: "old/page", claim: "It saves.", passed: "No call failed.", file: "a.test.js" }), r.store.event("missed.pattern", "fail-late", { bugs: ["s/a"] });
+  await assert.rejects(r.call("build_check", { ...ask, ask: " " }), /say in ask/);
+  assert.equal(await r.call("build_check", ask), "quick-1/change");
+  assert.match(r.store.one("select brief from tasks")!.brief, /^Fail each call once\.[^]*old\/page \(commit cccccccccccc\) claimed: It saves\./);
+  assert.deepEqual([checkFlags(r.store, "quick-1/change").length, r.events("missed.check")], [1, [{ ref: "quick-1/change", kind: "fail-late" }]]);
+  assert.equal((await r.call("plan_rules", {})).figures.bugs_that_got_past.proven, 1);
+  assert.equal((rig(t).tools as Record<string, unknown>).build_check, undefined);
+});
+
 test("a changed brief keeps its lists, and new ones take their place", async (t) => {
   const r = rig(t);
   await r.call("create_swarm", { id: "s", goal: "g", draft: "yes", tasks: [task("a")] });
@@ -192,7 +205,7 @@ test("each rule has a switch of its own, and without the setting nothing changes
   await plain.call("create_swarm", bad);
   assert.equal(await plain.call("quick_change", { ask: "Fix it" }), "quick-1/change");
   assert.equal(toolList(plain.tools).some((x: any) => x.name === "plan_rules"), false);
-  for (const odd of [{ reader: { provider: "claude" } }, { base: "yes" }, { bites: "yes" }, { hard: "yes" }, { seen: 1 }]) assert.throws(() => rig(t, odd), /planning has tests/);
+  for (const odd of [{ reader: { provider: "claude" } }, { base: "yes" }, { bites: "yes" }, { hard: "yes" }, { seen: 1 }, { before: 1 }, { missed: true }, { missed: 0 }]) assert.throws(() => rig(t, odd), /planning has tests and near, [^;]*; lists, [^;]* before, true or false;/);
 });
 
 test("a plan names the hard cases that apply, or none with a reason, and a change of the task keeps them", async (t) => {

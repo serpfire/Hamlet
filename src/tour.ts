@@ -114,10 +114,12 @@ export function settled(engine: Engine, task: string): boolean {
 /** Whether an answer leaves the screen as it is, so its agent has nothing to do. */
 export const leaves = (q: Question, answer: string): boolean => answer === (q.answers?.[0] ?? RIGHT);
 
-/** Notes the owner's answer, with the comment it became when something is to change. */
+/** Notes the owner's answer, with the comment it became when something is to change. Without one its agent is only told, or it would take the
+    question for open and ask again. */
 export function answered(engine: Engine, task: string, n: number, answer: string, comment?: number): void {
   const tour = tourOf(engine, task)!;
   const q = tour.items[n], item: Kept = { path: q.path, on: q.on, ask: q.ask, ...(q.answers ? { answers: q.answers } : {}), answer, ...(comment === undefined ? {} : { comment }) };
   keep(engine, task, { ...tour, items: tour.items.map((other, i) => (i === n ? item : other)) });
   engine.store.event("tour.answered", task, { question: n + 1, changes: comment !== undefined, item });
+  if (comment === undefined) engine.tell(task, `The owner answered your question on the screen, and nothing is to change for it. Do not ask it again.\nYou asked, about "${q.on}" on ${q.path}: ${q.ask}\nThe owner's answer: ${answer}`);
 }

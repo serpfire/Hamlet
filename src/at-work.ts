@@ -133,9 +133,9 @@ type Spent = { upto: number; readonly by: Map<string, number> };
 const SPENT = new WeakMap<Store, Spent>();
 
 /** The tokens each task has used. Events are only ever added, so each is read once and not with every look at the page. */
-function spentBy(store: Store): ReadonlyMap<string, number> {
+export function spentBy(store: Store): ReadonlyMap<string, number> {
   const kept = SPENT.get(store) ?? { upto: 0, by: new Map<string, number>() }, upto = store.one("select coalesce(max(seq), 0) n from events")!.n as number;
-  const fresh = store.all("select substr(ref, 1, instr(ref, '#') - 1) task, sum(json_extract(data, '$.tokens')) n from events where seq > ? and seq <= ? and type in ('worker.turn','worker.review') group by 1", kept.upto, upto);
+  const fresh = store.all("select substr(ref, 1, instr(ref, '#') - 1) task, sum(json_extract(data, '$.tokens')) n from events where seq > ? and seq <= ? and type in ('worker.turn','worker.review') and seq > 0 group by 1", kept.upto, upto);
   const by = new Map([...kept.by, ...fresh.map((r) => [r.task as string, (kept.by.get(r.task) ?? 0) + (r.n ?? 0)] as const)]);
   SPENT.set(store, { upto, by });
   return by;

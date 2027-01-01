@@ -2,9 +2,21 @@
 // and the service never waits for it. An answer goes up to a full hour and is kept until the next one.
 import { join } from "node:path";
 import { run, type Ran } from "../exec.ts";
+import { UNREAD } from "./facts.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, KEPT = 50_000_000, LONGEST = 5 * 60_000;
+/** Bugs that got past review: the task that brought each, among those that landed in this time. */
+export type Escaped = Readonly<{ from: number; to: number; bugs: readonly string[] }>;
 export type Said = Readonly<{ answer: object | null; /** A newer answer is being worked out. */ busy: boolean; wrong: string | null }>;
+
+/** What an audit says of them, or null when it could not count any: the app's history was not there, or nothing was watched long enough. */
+export function escapedIn(answer: any): Escaped | null {
+  const quality = answer?.figures.find((f: { key: string }) => f.key === "quality");
+  return !quality || quality.value === null ? null : { from: Date.parse(answer.from), to: Date.parse(answer.to), bugs: answer.bugs.map((b: { from: string }) => b.from) };
+}
+
+/** Whether an audit could not read the app's history. The next one may, while what was not watched long enough stays unknown. */
+export const unreadIn = (answer: any): boolean => answer?.figures.some((f: { key: string; value: number | null; note?: string }) => f.key === "quality" && f.value === null && f.note === UNREAD) ?? false;
 
 export class Audits {
   private readonly now: () => number;

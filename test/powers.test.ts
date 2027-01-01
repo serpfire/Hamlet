@@ -18,6 +18,7 @@ import type { Project } from "../src/project.ts";
 import { Queue } from "../src/queue.ts";
 import { Rulings } from "../src/rulings.ts";
 import { Settings } from "../src/settings.ts";
+import { Combine } from "../src/combine.ts";
 import { Finish } from "../src/finish.ts";
 import { Shelf } from "../src/shelf.ts";
 import { Store } from "../src/store.ts";
@@ -40,7 +41,7 @@ function hamlet(t?: TestContext) {
   const queue = new Queue(engine, repo as never, {} as never), judged = { ok: true }, asked: string[] = [];
   const rulings = new Rulings(engine, queue, {} as never, { judge: async (_: string, __: string, question: string) => (asked.push(question), { ok: judged.ok, why: "it does" }) } as never);
   const answers: (string | Error)[] = [], watch = new LiveWatch(engine, { lookUp: async () => { const a = answers.shift() ?? NO_ROWS; if (a instanceof Error) throw a; return a; } }, LIVE);
-  const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning, undefined, undefined, undefined, undefined, rulings, undefined, undefined, undefined, watch, new Live(engine, repo as never, rulings, {} as never, async () => null), new Shelf(engine, {} as never, rulings, {} as never), undefined, undefined, new Finish(engine, project, {} as never, {} as never, {} as never, rulings, {} as never));
+  const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning, undefined, undefined, undefined, undefined, rulings, undefined, undefined, undefined, watch, new Live(engine, repo as never, rulings, {} as never, async () => null), new Shelf(engine, {} as never, rulings, {} as never), undefined, undefined, new Finish(engine, project, {} as never, {} as never, {} as never, rulings, {} as never), undefined, new Combine(engine, { combines: true } as never, {} as never, rulings));
   const call = (name: string, args: object, by = "orchestrator") => callTool(tools, name, args, by) as any;
   engine.createSwarm("s", "g", [task("a"), task("b"), task("c", ["b"])]);
   const live = (id: string, batch: number, paths = [`${id}.ts`]) => (store.run("update tasks set state = 'done' where id = ?", id), store.run("insert into commits (task, base, sha, paths) values (?, 'b', 'x', ?)", id, JSON.stringify(paths)), store.run("insert into cars (task, sha, state, batch, landed) values (?, 'x', 'landed', ?, ?)", id, batch, `sha-${id}`), store.event("car.live", id, { batch }));
@@ -52,10 +53,10 @@ function hamlet(t?: TestContext) {
 // ---- The switches ----
 
 test("each power is on unless the owner's own hand switches it off, and off it is neither listed nor to be used", async () => {
-  const h = hamlet(), GIVES = { "edit-protected": ["grant_edit"], "choose-model": ["choose_model"], "card-answers": ["release_on_card"], "undo-live": ["undo_live"], "live-errors": ["live_errors"], "shelve-items": ["shelve_item"], "close-done": ["close_done"], "live-steps": ["live_step"] } as const;
+  const h = hamlet(), GIVES = { "edit-protected": ["grant_edit"], "choose-model": ["choose_model"], "card-answers": ["release_on_card"], "undo-live": ["undo_live"], "live-errors": ["live_errors"], "shelve-items": ["shelve_item"], "combine-items": ["combine_items"], "close-done": ["close_done"], "live-steps": ["live_step"] } as const;
   assert.deepEqual(Object.keys(GIVES), Object.keys(POWERS));
   h.live("s/a", 1);
-  const args: Record<string, object> = { grant_edit: { task: "s/b", file: SKILL, why: WHY }, choose_model: { task: "s/b", model: "usual", effort: "low", why: "it only renames a file" }, release_on_card: { task: "s/b", card: "s/a?1", why: WHY }, undo_live: { task: "s/a", why: WHY, after: "fix" }, live_errors: {}, shelve_item: { item: "bd-1", how: "close", card: "s/a?1", why: WHY }, close_done: { item: "bd-1", card: "s/a?1", why: WHY }, live_step: { step: "build", what: "1", words: "yes" } };
+  const args: Record<string, object> = { grant_edit: { task: "s/b", file: SKILL, why: WHY }, choose_model: { task: "s/b", model: "usual", effort: "low", why: "it only renames a file" }, release_on_card: { task: "s/b", card: "s/a?1", why: WHY }, undo_live: { task: "s/a", why: WHY, after: "fix" }, live_errors: {}, combine_items: { keep: "bd-1", items: ["bd-2"], words: "yes", why: WHY }, shelve_item: { item: "bd-1", how: "close", card: "s/a?1", why: WHY }, close_done: { item: "bd-1", card: "s/a?1", why: WHY }, live_step: { step: "build", what: "1", words: "yes" } };
   for (const [power, names] of Object.entries(GIVES)) {
     for (const by of ["orchestrator", "session:abc", "relay:abc", "s/a#1"]) assert.throws(() => h.call("switch_power", { power, state: "off" }, by), /only [Tt]he owner/, by);
     assert.ok(names.every((n) => h.listed().includes(n)), power);
@@ -69,7 +70,7 @@ test("each power is on unless the owner's own hand switches it off, and off it i
   assert.ok(!h.listed().includes("switch_power"));
   assert.deepEqual(h.store.all("select data from events where type = 'power.switched' limit 2").map((e) => JSON.parse(e.data)), [{ was: "on", now: "off", by: "owner" }, { was: "off", now: "on", by: "owner" }]);
   h.call("switch_power", { power: "undo-live", state: "on" }, "owner");
-  assert.equal(h.store.one("select count(*) n from events where type = 'power.switched'")!.n, 16, "a press that changes nothing is no change");
+  assert.equal(h.store.one("select count(*) n from events where type = 'power.switched'")!.n, 18, "a press that changes nothing is no change");
   assert.throws(() => h.call("switch_power", { power: "helper", state: "off" }, "owner"), /power is one of/);
   assert.deepEqual(h.uses(), [], "a refusal is no use");
 });

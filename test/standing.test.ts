@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-expect-error a page file, which has no types
-import { counted, onTheWay } from "../ui/standing.js";
+import { counted, onTheWay, stopped } from "../ui/standing.js";
 
 const task = (id: string, state: string, more: object = {}) => ({ id, state, car: null, ...more });
 const car = (id: string, state: string) => ({ task: id, state, title: id });
@@ -17,4 +17,11 @@ test("a change sent back shows what is happening to it now, and a dropped one is
   assert.deepEqual(line.map((c: any) => [c.task, c.show]), [["ready", "queued"], ["kept", "held"], ["fixing", "fixing"], ["checked", "checking"], ["reviewed", "reviewing"], ["after", "blocked"], ["next", "open"], ["asks", "waiting"], ["stopped", "failed"], ["again", "ejected"], ["unknown", "ejected"]]);
   assert.equal(counted(line), "2 in line, 9 sent back");
   assert.equal(counted(line.slice(0, 2)), "2 in line");
+});
+
+test("a stopped task is said to need the owner only when a card asks for it", () => {
+  const tasks = [task("s/asked", "failed"), task("s/hamlet", "failed"), task("s/busy", "running")];
+  assert.deepEqual(stopped(tasks, [{ id: "failed:s/asked", task: "s/asked" }, { id: "s/busy?1", task: "s/busy" }, { id: "queue" }]), [1, 1]);
+  assert.deepEqual(stopped(tasks, []), [0, 2]);
+  assert.deepEqual(stopped([], []), [0, 0]);
 });

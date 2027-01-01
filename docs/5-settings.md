@@ -34,7 +34,7 @@ These work at once, with no restart, and outlast one. Those marked with * are un
 |---|---|
 | **Pause all new work** | Nothing new starts. What is going finishes and lands |
 | **Agents at once** * | How many work side by side, from 1 to 30 |
-| **Work in your areas goes first** * | Work under **What comes first** starts before quick changes |
+| **Work in your areas goes first** * | Work in **Up next** starts before quick changes |
 | **Do not ask you about screen changes nobody can see** * | Skips the question when a second reader agrees that nothing on the screen changed |
 | **Tell me about new versions** * | Looks once a day whether there is a newer Hamlet, and shows a card on **Today**. [What it sends](6-safety-and-cost.md#what-leaves-your-computer) |
 | **Logins** | How Claude and Codex are signed in to, and how much of each plan is left |
@@ -55,6 +55,7 @@ These work at once, with no restart, and outlast one. Those marked with * are un
 | **Read the live app's errors** | Watch the errors your app logs, if you set up `liveErrors` | 3 undos a day |
 | **Run live steps you said yes to** | Run a step from your `steps` list, each time on your own yes to it | 30 a day |
 | **Close or put off tracker items on your answer** | Take an issue out of the work, each time only on your answer about it. Shown where your tracker is Beads | 10 a day |
+| **Combine tracker items on your answer** | Combine issues that ask for the same work, each time only on your plain yes in the chat | 60 a day |
 
 All are on to begin with. You are told of each use.
 
@@ -69,6 +70,7 @@ All are on to begin with. You are told of each use.
 | `rules.mainProvider` | `"claude"` | Who gets a task that names nobody |
 | `rules.attempts` | `3` | Tries before a task stops. Hamlet looks into it first, and you get a card when it cannot settle it |
 | `models` | `{}` | The model for each, such as `{ "claude": "sonnet" }`. Left out, the command's own |
+| `efforts` | `{}` | How hard each provider's builders think, such as `{ "claude": "high" }`: `low`, `medium`, `high`, `xhigh` or `max`. Left out, the command's own |
 
 <details>
 <summary>More about agents</summary>
@@ -83,6 +85,7 @@ All are on to begin with. You are told of each use.
 | `internet` | `[]` | Sites a builder may read, each by its exact host. With any site here, the orchestrator may read them too and search the web, and on a Mac with the context-mode plugin for Claude Code it may read any public page |
 | `github` | `false` | Lets a builder read public GitHub |
 | `githubAccount` | `false` | Lets agents act on GitHub **as you**. Leave it off |
+| `map` | none | A file beside harness.json with the parts of your app for [the board](2-everyday-use.md#the-board): `{"parts": [{"name": "Shop", "paths": ["app/shop/"], "parts": [{"name": "Basket", "paths": ["app/shop/basket/"], "words": ["cart"]}]}]}`. A part may have `names`, which are what a title or label calls it besides its name, `routes`, `paths` and `words`. Beside `parts`, `routes` names the line of an issue that holds its page, and `leaves` the line before files it only reads. A list that Hamlet wrote when you asked counts before this file, until you press **Use the project's list** on **Board** |
 | `lookups` | `[]` | Commands that answer a question about live data. Each has `name`, `run`, `about` and `for` |
 
 </details>
@@ -134,11 +137,12 @@ All are on to begin with. You are told of each use.
 | `fileTimes` | none | A file with the seconds each test file may take |
 | `unusedCode` | none | A command that lists tests of code nothing uses |
 | `asks` | none | A script of yours that says which changes are yours to approve |
-| `planning` | none | Extra demands on a plan before it is built, such as `hard`: its builder tries the hard cases before review |
+| `planning` | none | Extra demands on a plan before it is built, such as `hard`: its builder tries the hard cases before review. With `before`, a reviewer's proof that fails on a change also runs on the code from before it, and the finding says so when it passes there. `missed` is how many repairs a day also leave a test that would have shown the bug when it came in |
 | `steps` | none | A fixed list of steps on your live app, and the command that runs them. Each run needs your own yes |
 | `follow` | `[]` | Other checkouts, by their full path, whose copy of the main branch Hamlet keeps up to date |
 | `trial` | none | Rules tried on every second task, to measure whether they help |
 | `liveErrors` | none | How to read the errors your live app logs |
+| `nightMoves` | none | The hour at which Hamlet tests its own landing with random presses, and how many times. For those who change Hamlet itself |
 | `answers` | none | A folder for a log of every question Hamlet asked you |
 | `decided` | `[]` | Files with what you decided before, for Hamlet to look up |
 | `takes` | `[]` | Finished commits, by their full id, that may land as they are |

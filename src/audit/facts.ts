@@ -18,6 +18,8 @@ export type Task = Readonly<{ id: string; title: string; made: number; live: num
 /** One change as it stands on main. */
 export type Landing = Commit & Readonly<{ task: string; made: number; words: string; /** It mends small findings that a review had listed already. */ listed: boolean }>;
 export type Tokens = Readonly<{ building: number; reviewing: number; orchestrator: number; other: number; /** Where Hamlet wrote down which were stored, new and written. */ told: Readonly<{ cached: number; fresh: number; written: number }> }>;
+/** What an audit says of what it takes from the app's history, when that could not be read. */
+export const UNREAD = "The history of the app could not be read.";
 export type Facts = Readonly<{ from: number; to: number; /** Went live from `from` up to `to`. */ finished: readonly Task[]; /** Went live from as far back as the records were read. */ all: readonly Task[]; /** Null when the app's repository could not be read. */ landings: readonly Landing[] | null; tokens: Tokens }>;
 
 /** Opens the records so that nothing can be written, all of it as it was at one moment. `to` is the only time it knows. */
@@ -103,8 +105,8 @@ export function gather(store: Reader, commits: readonly Commit[] | null, from: n
   }) ?? null;
   const spent = store.all("select kind, sum(tokens) n from effects where tokens > 0 and ended >= ? and ended < ? group by kind order by kind", from, to), sum = (...kinds: string[]): number => spent.filter((s) => kinds.includes(s.kind)).reduce((n, s) => n + s.n, 0);
   const told = store.one(`select coalesce(sum(json_extract(data, '$.tokens') - json_extract(data, '$.fresh')), 0) cached, coalesce(sum(json_extract(data, '$.fresh') - json_extract(data, '$.said')), 0) fresh, coalesce(sum(json_extract(data, '$.said')), 0) written from events where ${BY_TYPE} and type = 'worker.turn' and at >= ? and at < ? and json_extract(data, '$.fresh') is not null`, from, to)!;
-  // Reading a plan is no step of a task, so its tokens stand with what was read.
-  const plans = store.one(`select coalesce(sum(json_extract(data, '$.tokens')), 0) n from events where ${BY_TYPE} and type = 'planning.read' and at >= ? and at < ?`, from, to)!.n;
+  // Reading a plan is no step of a task, and neither is saying how two items differ (points.ts), so their tokens stand with what was read.
+  const plans = store.one(`select coalesce(sum(json_extract(data, '$.tokens')), 0) n from events where ${BY_TYPE} and type in ('planning.read', 'item.advised') and at >= ? and at < ?`, from, to)!.n;
   const building = sum("turn", "reply", "check"), reviewing = sum("review", "judge", "close") + plans, orchestrator = sum("chat");
   return { from, to, all, finished: all.filter((t) => t.live >= from), landings, tokens: { building, reviewing, orchestrator, other: sum(...spent.map((s) => s.kind)) + plans - building - reviewing - orchestrator, told: { cached: told.cached, fresh: told.fresh, written: told.written } } };
 }

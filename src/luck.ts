@@ -5,13 +5,13 @@
 /** Finished tasks on each side at a first look, and at the second and last one for what could not be told by then. */
 export const LOOKS: readonly number[] = [100, 200];
 /** How often luck alone may give such a difference at one look. By simulation, two looks at 3% let 3 to 6 of 100 useless lessons through. */
-const LUCK = 0.03;
-const DEALS = 4000;
+export const LUCK = 0.03;
+export const DEALS = 4000;
 
 export type Verdict = "better" | "worse" | "unsure";
 
 /** The same numbers give the same verdict every time, so the deals are drawn from a fixed start. */
-function dice(): () => number {
+export function dice(): () => number {
   let a = 0x9e3779b9;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -43,4 +43,17 @@ export function verdict(was: readonly number[], now: readonly number[]): Verdict
   if (was.length === 0 || now.length === 0) return "unsure";
   const { low, high } = chance(was, now);
   return low <= LUCK ? "better" : high <= LUCK ? "worse" : "unsure";
+}
+
+/** How far out a sum lies at LUCK, in spreads of what luck deals, and what a real change needs on top to be seen 8 times in 10. */
+export const LUCKY = 1.88, MOSTLY = 0.84;
+
+/** The smallest fall that would most likely have been seen between two groups of one size, as a share of what the first came to: 1 when even all of it gone could be missed. `beyond` times `alone` is a second bar, for a measure that also moves by itself. */
+export function needed(was: readonly number[], now: readonly number[], beyond = 0, alone = 0): number {
+  const all = [...was, ...now], sum = all.reduce((n, x) => n + x, 0), mean = sum / all.length;
+  // With a few cases even none at all is what luck gives, whatever the sum below says.
+  if (all.length < 2 || sum <= 0 || verdict(was, now.map(() => 0)) !== "better") return 1;
+  const luck = Math.sqrt((all.length * all.reduce((n, x) => n + (x - mean) ** 2, 0)) / (all.length - 1)) / sum;
+  const far = Math.max(LUCKY * luck, beyond * alone) + MOSTLY * Math.max(luck, alone);
+  return far >= 1 ? 1 : (2 * far) / (1 + far);
 }

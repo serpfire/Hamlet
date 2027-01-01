@@ -216,7 +216,7 @@ test("the reader sees what the item keeps apart from its text, and how each part
   const s = hamlet(t);
   s.beads["bd-2"].acceptance_criteria = "no error in a week", s.beads["bd-2"].dependents[0].status = "closed", Object.assign(s.beads["bd-3"], { status: "closed", close_reason: "dropped, not needed" });
   await s.done({}, "orchestrator", "bd-2");
-  assert.match(s.asked[0], /Done when:\nno error in a week[^]*bd-3: Part\. Closed as: dropped, not needed/);
+  assert.match(s.asked[0], /# Done when\n\nno error in a week[^]*bd-3: Part\. Closed as: dropped, not needed/);
 });
 
 test("an item that was put off closes when it proves done", async (t) => {

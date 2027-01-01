@@ -16,6 +16,8 @@ const link = join(process.env.HARNESS_HOME ?? join(homedir(), ".harness"), `${re
 writeFileSync(link, service.url, { mode: 0o600 });
 console.log(`harness is running on port ${service.port}. Its link is in ${link}`);
 service.warm().catch((error) => console.error("the lists for the Work page could not be read ahead:", error));
-const stop = (): void => void service.stop().then(() => process.exit());
+let stopping: Promise<void> | null = null;
+const stop = (): void => void (stopping ??= service.stop().then(() => process.exit()));
+// Where one is sent to all that runs together, start.sh passes on what came here too, so a second one is no wish for haste. A second Control-C is, and ends it at once.
+process.on("SIGTERM", stop);
 process.once("SIGINT", stop);
-process.once("SIGTERM", stop);

@@ -131,6 +131,14 @@ After the first three, Hamlet starts as before with `./start.sh ~/Hamlet/<name>/
 </details>
 
 <details>
+<summary>A change that was put in is not live</summary>
+
+Hamlet can start itself again only when `./start.sh` started it. Otherwise stop it and start it the way you always do. A start script of your own can do it too: set
+`HARNESS_AGAIN=1` for Hamlet, and start it again whenever it ends with 75.
+
+</details>
+
+<details>
 <summary>Remove Hamlet</summary>
 
 Stop it, then delete the folder you downloaded, `~/Hamlet` and `~/.harness`. On Linux and in WSL2 your API keys go with them. On a Mac, delete those you added:

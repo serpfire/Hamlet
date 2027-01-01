@@ -27,7 +27,7 @@ export function answering(store: Store): string | null {
 export async function needNamed(store: Store, number: string, get: (number: string) => Promise<Readonly<{ url: string | null }>>): Promise<void> {
   if (!/^[1-9]\d{0,8}$/.test(number)) throw new Refused([`${JSON.stringify(number.slice(0, 40))} is not the number of a pull request`]);
   const words = answering(store);
-  if (words === null) throw new Refused(["you are not answering a message of the owner's, so you cannot take a pull request in now. The owner can, on the Work page"]);
+  if (words === null) throw new Refused(["you are not answering a message of the owner's, so you cannot take a pull request in now. The owner can, on the Work page under To sort"]);
   const home = String((await get(number)).url ?? "").replace(/\/pull\/\d+$/, "");
-  if (!pullsNamed(words, home).has(Number(number))) throw new Refused([`The owner's message does not name pull request ${number}, so you cannot take it in. The owner can name it here, such as "take PR ${number}", or take it on the Work page`]);
+  if (!pullsNamed(words, home).has(Number(number))) throw new Refused([`The owner's message does not name pull request ${number}, so you cannot take it in. The owner can name it here, such as "take PR ${number}", or take it on the Work page under To sort`]);
 }

@@ -1,22 +1,26 @@
-// What a plan must hold before a builder gets it. Six rules for the plan, and five that act on what comes of it. No rule can
+// What a plan must hold before a builder gets it. Six rules for the plan, and seven that act on what comes of it. No rule can
 // keep work from starting: one that cannot be judged lets it go, and so does one that has said the same thing twice.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Refused, type Engine } from "./engine.ts";
 import { cleanEnv, guarded, run } from "./exec.ts";
-import { HARD, hardProblem, hardWords, NO_HARD } from "./hard.ts";
+import { asked, HARD, hardProblem, hardWords, NO_HARD } from "./hard.ts";
 import { HEAD, isNone, NO_TEST, SAME, under, unmarked, withoutLists } from "./marks.ts";
 import { at } from "./measure.ts";
+import { leftOut } from "./part-test.ts";
 import { pathsIn, pathsOverlap, type TaskPlan, unlocks } from "./plan.ts";
 import { commandWords, type Project } from "./project.ts";
 import { testCommand } from "./proofs.ts";
 import type { Repo } from "./repo.ts";
 import type { Row, Store } from "./store.ts";
 
-export const PLAN_RULES = ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen"] as const;
+export const PLAN_RULES = ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen", "missed", "before"] as const;
 export type PlanRule = (typeof PLAN_RULES)[number];
-/** Whether a rule is set up in this project and nobody has switched it off. */
-export const ruleOn = (project: Pick<Project, "planning">, store: Store, rule: PlanRule): boolean => Boolean(project.planning?.[rule]) && store.setting(`planning.off.${rule}`) === null;
+/** Whether a rule is set up in this project and nobody has switched it off. With a task, also that no test leaves it out for that one. Ask with a task last, where the rule would act: that is when the task joins a test (part-test.ts). */
+export const ruleOn = (project: Pick<Project, "planning">, store: Store, rule: PlanRule, task?: string): boolean => Boolean(project.planning?.[rule]) && store.setting(`planning.off.${rule}`) === null && (task === undefined || !leftOut(store, rule, task));
+/** A brief as the builder and the reviewers of a task are given it. Where the rule of the hard cases is left out or switched off, they are not in it: all else that is asked about them is read from this. */
+export const briefFor = (project: Pick<Project, "planning">, store: Store, task: string, brief: string): string =>
+  (project.planning?.hard && asked(brief).length > 0 && !ruleOn(project, store, "hard", task) ? unmarked(brief, [HARD]) : brief);
 type Ran = Readonly<{ key: string; tests: boolean; missed: readonly string[] }>;
 
 /** How often the same words are said to a planner before the work goes on without them, and for how long that counts. */

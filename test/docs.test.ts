@@ -26,11 +26,13 @@ test("the first page quotes the words the practice site puts in the box", () => 
 });
 
 test("every place the Guide page leads to is there", () => {
-  const app = read("ui/app.js"), to = [...read("ui/guide.js").matchAll(/to: "([^"]+)"/g)].map(([, x]) => x);
+  // A place such as work/board is one view of a page, and the views stand in the page's own file.
+  const app = read("ui/app.js"), views = read("ui/work.js"), there = (place: string): boolean => { const [name, view] = place.split("/"); return app.includes(`["${name}", "`) && (view === undefined || (name === "work" && views.includes(`["${view}", "`))); };
+  const to = [...read("ui/guide.js").matchAll(/to: "([^"]+)"/g)].map(([, x]) => x);
   assert.ok(to.length > 15);
   for (const x of to) {
     const [page, part] = x.split("#");
-    if (page === "") assert.ok(part === "chat" || app.includes(`["${part}", "`), x);
+    if (page === "") assert.ok(part === "chat" || there(part), x);
     else assert.ok(!part || anchors(read(`docs/${page}`)).has(part), x);
   }
 });

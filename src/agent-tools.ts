@@ -11,7 +11,9 @@ import type { Looks } from "./look.ts";
 import { answerMcp, said, type Content } from "./mcp.ts";
 import type { TaskPlan } from "./plan.ts";
 import { asked, HARD_ABOUT, KINDS, type Kind } from "./hard.ts";
+import { LEADS_TO, tell } from "./missed.ts";
 import { asProposed, CASES_ABOUT, OUT_OF_SCOPE, type Planning, UNTESTED, UNVERIFIED, USED_BY } from "./planning.ts";
+import { PASSED } from "./proof-before.ts";
 import { words as findingWords, type Proof, type Reviews } from "./review.ts";
 import { powerOn } from "./powers.ts";
 import type { Project } from "./project.ts";
@@ -38,6 +40,9 @@ export const TOOLS = [
     inputSchema: object({ evidence: text("where it is, and what you ran that shows it works") }, ["evidence"]) },
   { name: "tried", description: "Write down how one hard case of your plan went, once you tried it on your finished work. Reviewers read it. A later record of the same case takes its place.",
     inputSchema: object({ case: { type: "string", enum: Object.keys(KINDS), description: "which of the hard cases your brief names" }, ran: text("what you ran, so that someone else can run it again: the command, the page and steps, or the test, and with how much data or how many of the kind"), saw: text("what came of it, with the figures. When it could not be tried here, why, and what was not seen") }, ["case", "ran", "saw"]) },
+  { name: "missed", description: "Only when you are asked which test would have shown a bug that got past. Write down that test and what leads to it. A later record takes the place of an earlier one.",
+    inputSchema: object({ file: text("the test file's path in the repo. Leave it out when no test can show the bug, or the change you were given did not bring it"), why: text("without a file: why there is none"), claim: text("what that change claimed that was not so, in one sentence"), passed: text("why its tests passed all the same, in one sentence"),
+      kind: { type: "string", enum: Object.keys(LEADS_TO), description: `the question that leads there. ${Object.entries(LEADS_TO).map(([k, q]) => `${k}: ${q}`).join(" ")}` }, question: text("that question as you would put it about this change to someone who does not know the bug") }, ["kind"]) },
   { name: "propose_tasks", description: "Add work you found that is outside your task. It runs once its dependencies are done.",
     inputSchema: object({ tasks: { type: "array", items: object({ key: text("short, lowercase, with dashes"), title: text("what it does"), brief: text("everything its agent needs to know"), deps: strings("keys of tasks it needs first"), files: strings("paths it may change"), checks: strings("commands that prove it is done"), used_by: strings(USED_BY), unverified: strings(UNVERIFIED), cases: strings(CASES_ABOUT), hard: strings(HARD_ABOUT), out_of_scope: text(OUT_OF_SCOPE), untested: text(UNTESTED) }, ["key", "title", "brief", "deps", "files", "checks"]) } }, ["tasks"]) },
   { name: "look", description: "See your work and use it. Opens pages of the app from your worktree in a real browser and gives you a picture at each screen size, with what was measured on it.",
@@ -70,6 +75,13 @@ const SEES: readonly string[] = ["look", "ask_on_screen", "go_back", "restart_pr
 /** What a reviewer holds: it can try a proof, and change nothing. */
 const REVIEWER = [{ name: "try_proof", description: "Run a proof on the change under review, before you file it. The harness puts the files in place in a copy of its own and runs the command the way that test's suite does. It should fail, for the reason you give.",
   inputSchema: object({ command: text("the command, as you would file it"), files: { type: "array", items: object({ path: text("where it goes in the repo; it may not be there yet"), text: text("all of it") }, ["path", "text"]), description: "the new test files it needs" } }, ["command", "files"]) }];
+
+/** Answers a reviewer's session. `run` runs a proof and says what came of it, and without one no tool is offered. */
+export const answerReviewer = (m: any, run: ((proof: Proof, signal: AbortSignal) => Promise<string>) | null): Promise<object | null> => answerMcp(m, run ? REVIEWER : [], async (name, args) => {
+  if (name !== "try_proof" || !run) throw new Refused([`there is no tool ${name}`]);
+  if (typeof args.command !== "string" || !Array.isArray(args.files) || !args.files.every((f: any) => typeof f?.path === "string" && typeof f.text === "string")) throw new Refused(["give the command, and each file with its path and text"]);
+  return said(await run(args as Proof, AbortSignal.timeout(15 * 60_000)));
+});
 
 type PlanProblem = (swarm: string, tasks: readonly TaskPlan[]) => readonly string[] | Promise<readonly string[]>;
 
@@ -111,11 +123,7 @@ export class AgentTools {
   handle(attempt: string, m: any): Promise<object | null> {
     const { looks, team, reviews } = this;
     // A reviewer's session is named after the attempt it reads, as in s/a#1:security.
-    if (/#\d+:[^:]+$/.test(attempt)) return answerMcp(m, reviews ? REVIEWER : [], async (name, args) => {
-      if (name !== "try_proof" || !reviews) throw new Refused([`there is no tool ${name}`]);
-      if (typeof args.command !== "string" || !Array.isArray(args.files) || !args.files.every((f: any) => typeof f?.path === "string" && typeof f.text === "string")) throw new Refused(["give the command, and each file with its path and text"]);
-      return said(await reviews.tryProof(attempt, args as Proof, AbortSignal.timeout(15 * 60_000)));
-    });
+    if (/#\d+:[^:]+$/.test(attempt)) return answerReviewer(m, reviews && ((proof, signal) => reviews.tryProof(attempt, proof, signal)));
     const lookTool = (t: any, { about, newcomers }: Looks): object => ({ ...t, ...(about ? { description: `${t.description}\n\n${about}` } : {}), ...(newcomers ? { inputSchema: object({ ...t.inputSchema.properties, new_user: NEW_USER }, [...t.inputSchema.required, "new_user"]) } : {}) });
     const offered = (name: string): boolean => (!SEES.includes(name) || looks !== undefined) && (name !== "read_github" || this.github) && (name !== "look_up" || (team?.lookups("builder").length ?? 0) > 0) && (name !== "run_test" || team !== null) && (name !== "check_guards" || team?.hasGuards === true) && (name !== "edit_protected" || (this.protects !== null && powerOn(this.engine.store, "edit-protected")));
     return answerMcp(m, TOOLS.filter((t) => offered(t.name)).map((t) => (t.name === "look" && looks ? lookTool(t, looks) : t.name === "look_up" ? { ...t, description: team!.about("builder") } : t)), async (name, args) => (SEES.includes(name) && looks ? this.look(name, attempt, looks, args) : said(await this.call(attempt, name, args))));
@@ -182,7 +190,7 @@ export class AgentTools {
       case "read_finding": {
         const f = store.one("select * from findings where id = ? and task = ? and shadow = 0", args.id, row.id);
         if (!f) throw new Refused([`finding ${args.id} is not about your task`]);
-        return `${findingWords({ ...f, proof: null, state: "unproven" })}${f.proof === null ? "" : `\n\nThe proof it came with:\n${JSON.stringify(JSON.parse(f.proof), null, 2).replaceAll("\\n", "\n")}`}`;
+        return `${findingWords({ ...f, proof: null, before: null, state: "unproven" })}${f.proof === null ? "" : `\n\nThe proof it came with:\n${JSON.stringify(JSON.parse(f.proof), null, 2).replaceAll("\\n", "\n")}`}${f.before === "passes" ? `\n\n${PASSED}` : ""}`;
       }
       case "ask_lead":
         engine.askLead(row.id, String(args.question));
@@ -200,6 +208,8 @@ export class AgentTools {
         store.event("hard.tried", row.id, { kind, ran: ran.trim().slice(0, 1500), saw: saw.trim().slice(0, 1500) });
         return "Written down. Your reviewers read it.";
       }
+      case "missed":
+        return tell(store, row.id, args);
       case "propose_tasks": {
         const problems = await this.planProblem(row.swarm, args.tasks);
         if (problems.length > 0) throw new Refused(problems);

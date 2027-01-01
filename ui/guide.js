@@ -41,8 +41,8 @@ const STEPS = {
   look: { title: "Look at it while it is built", say: "Answer its questions. For anything else you want different, press Comment there and click it. It lands once you have had your say.", plan: true },
   answer: { title: "It needs you", say: "Something is yours to decide. It stands under For you.", plan: true },
   trouble: { title: "It ran into trouble", say: "Hamlet looks at what went wrong first. When it needs you, it stands under For you." },
-  stands: { title: "Landing is paused", say: "What is built waits. Land queue says why, and starts it again.", to: "#queue", press: "Open Land queue" },
-  frozen: { title: "It landed, and is not live yet", say: "Deploys are frozen. Land queue says why, and starts them again.", to: "#queue", press: "Open Land queue" },
+  stands: { title: "Landing is paused", say: "What is built waits. Work says why, and starts it again.", to: "#work/time", press: "Open Work" },
+  frozen: { title: "It landed, and is not live yet", say: "Deploys are frozen. Work says why, and starts them again.", to: "#work/time", press: "Open Work" },
   kept: { title: "It is held back", say: "Hamlet looks at whether it may land. When it needs you, it stands under For you." },
   landing: { title: "It is on its way in", say: "It is tested once more, and then it lands." },
   landed: { title: "It is on your main branch", say: "Read what changed. To take it back, press Undo this change there." },
@@ -119,7 +119,7 @@ export const Walk = {
         <a v-else-if="at.name === 'look'" class="button main" :href="'/preview/' + at.task" target="_blank" rel="noopener">See it and answer</a>
         <button v-else-if="at.name === 'answer'" class="main" @click="answer">Answer it</button>
         <button v-else-if="at.name === 'landed'" class="main" @click="read">What changed</button>
-        <a v-else-if="at.swarm" class="button main" :href="'#swarms/' + at.swarm">{{ step.press ?? "Read it" }}</a>
+        <a v-else-if="at.swarm" class="button main" :href="'#work/swarms/' + at.swarm">{{ step.press ?? "Read it" }}</a>
         <a v-else-if="step.to" class="button main" :href="step.to">{{ step.press }}</a>
         <a v-else-if="at.name === 'done'" class="button main" href="#guide" @click="off">What else it can do</a>
         <a v-else-if="MEANWHILE.includes(at.name)" class="button" href="#guide">What else it can do</a>
@@ -133,16 +133,17 @@ export const JOBS = [
     { job: "Read the plan before anything is built", before: "Show me the plan first. ", plan: true },
     { job: "Send a picture, or draw what you mean", write: true, plan: true },
     { job: "Fix one small thing right away", write: true, plan: true },
-    { job: "Build your GitHub issues", to: "2-everyday-use.md#work-from-github-issues", plan: true }]],
+    { job: "Build your GitHub issues", to: "2-everyday-use.md#work-from-github-issues", plan: true },
+    { job: "Combine issues that ask for the same thing", to: "2-everyday-use.md#issues-that-look-alike" }]],
   ["Shape", [
     { job: "Comment on a screen while it is built", to: "2-everyday-use.md#look-at-screens-while-they-are-built", plan: true },
     { job: "Draw on a screen", to: "2-everyday-use.md#look-at-screens-while-they-are-built", plan: true },
-    { job: "Write to an agent at work", to: "#agents", plan: true },
+    { job: "Write to an agent at work", to: "#work/board", plan: true },
     { job: "Answer what only you can decide", to: "2-everyday-use.md#answer-the-cards", plan: true }]],
   ["Follow", [
-    { job: "Watch an agent work", to: "#agents" },
-    { job: "See what waits for what", to: "#swarms" },
-    { job: "See what is about to land", to: "#queue" },
+    { job: "Watch an agent work", to: "#work/board" },
+    { job: "See what waits for what", to: "#work/swarms" },
+    { job: "See what is about to land", to: "#work/time" },
     { job: "See where the time goes", to: "#numbers" },
     { job: "Find anything", find: true }]],
   ["Take back", [

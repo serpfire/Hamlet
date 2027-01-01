@@ -24,8 +24,8 @@ test("every button of the page that takes words has the owner's kept", () => {
   for (const [tool, part] of asks) assert.equal(WRITES[tool], part, tool);
   // What a page sends of its own accord: also the ones it chooses between.
   const sent = new Set([...pages.matchAll(/\bact\(([^,)]*),/g)].flatMap(([, tool]) => [...tool.matchAll(/["'](\w+)["']/g)].map(([, t]) => t)));
-  // These hold no words of the owner's: a thumb has those it is about.
-  const others = ["rate", "delete_swarm", "set_setting", "code_plan", "sign_in_plan", "set_areas", "done", "read_connections"];
+  // These hold no words of the owner's: a thumb has those it is about, and what is moved on the map goes by its id to a part by its name.
+  const others = ["rate", "delete_swarm", "set_setting", "code_plan", "sign_in_plan", "set_areas", "done", "read_connections", "place_items", "set_parts"];
   assert.deepEqual([...sent].filter((tool) => !(tool in WRITES) && !others.includes(tool)), []);
 });
 

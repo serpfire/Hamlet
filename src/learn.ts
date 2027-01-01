@@ -24,8 +24,8 @@ const COPY = 0.8;
 export const EVERY = 20;
 /** Finished tasks one look goes back over, so that trouble which is rare shows up more than once. */
 export const BACK = 100;
-/** Tasks that are counted together where a cost has no task of its own, so that one burst stays in one piece. */
-const PIECE = 5;
+/** Tasks that are counted together where a cost has no task of its own, so that one burst stays in one piece (before-after.ts). */
+export const PIECE = 5;
 
 /** Which accepted change is built next: what the owner moved to the top, then what was marked to be built first. */
 export const NEXT = "rank desc, title like 'BUILD FIRST%' desc, id";
@@ -37,7 +37,7 @@ const escaped = (text: string): string => text.replace(/&/g, "&amp;").replace(/<
 export const tagged = (m: Row): string => `<${m.kind} id="${m.id}" noted="${new Date(m.at).toISOString().slice(0, 10)}">${escaped(m.text)}</${m.kind}>`;
 
 /** What is counted, by the events that show it. */
-const COUNTED: readonly (readonly [name: string, what: string, where: string])[] = ([
+export const COUNTED: readonly (readonly [name: string, what: string, where: string])[] = ([
   ["failed-attempts", "attempts that failed", "type = 'attempt.failed'"],
   ["red-checks", "times an agent stopped with its checks red", "type = 'checks.ended' and json_extract(data, '$.ok') = 0"],
   ["sent-back", "changes sent back after they were done", "type = 'task.sent-back'"],
@@ -52,7 +52,7 @@ const COUNTED: readonly (readonly [name: string, what: string, where: string])[]
   ["queue-trouble", "times the land queue had to try a step again", "type = 'batch.trouble'"],
 ] as const).map(([name, what, where]) => [name, what, `${BY_TYPE} and ${where}`]);
 /** What is timed, by the steps that take it. */
-const TIMED: readonly (readonly [name: string, what: string, where: string])[] = [
+export const TIMED: readonly (readonly [name: string, what: string, where: string])[] = [
   ["agent-minutes", "minutes agents worked", "kind = 'turn'"],
   ["test-minutes", "minutes tests ran, before landing and in the queue", "(kind in ('check','prove') or (kind = 'land' and json_extract(data, '$.state') in ('checking','blaming')))"],
   ["review-minutes", "minutes reviews took", "kind = 'review'"],
@@ -235,28 +235,13 @@ What the harness remembers about this project.${
   }
 
   /** What each task cost since an event, by its id. */
-  private perTask(measure: string, since: number): ReadonlyMap<string, number> {
+  perTask(measure: string, since: number): ReadonlyMap<string, number> {
     const counted = COUNTED.find(([name]) => name === measure), timed = TIMED.find(([name]) => name === measure);
     const rows = counted ? this.store.all(`select ref, 1 n from events where seq > ? and ${counted[2]}`, since)
       : this.store.all(`select ref, (ended - began) / 60000.0 n from effects where began >= (select at from events where seq = ?) and ended is not null and ${timed![2]}`, since);
     const sums = new Map<string, number>();
     rows.forEach((r) => sums.set(taskOf(r.ref), (sums.get(taskOf(r.ref)) ?? 0) + r.n));
     return sums;
-  }
-
-  /** What some measures came to together, in pieces of a few tasks each, over so many tasks up to an event and as many after it. `tasks` is how many have finished after it. Null when too few finished before it or after it. */
-  around(measures: readonly string[], seq: number, each: number): Readonly<{ was: number[]; now: number[]; tasks: number }> | null {
-    const { store } = this;
-    const before = store.all(`select seq, at from events where ${BY_TYPE} and type = 'task.done' and seq <= ? order by seq desc limit ?`, seq, each + 1).reverse(), after = store.all(`select seq, at from events where ${BY_TYPE} and type = 'task.done' and seq > ? order by seq limit ?`, seq, each);
-    if (before.length < each || after.length < each) return null;
-    const first = before.length > each ? before.shift()! : { seq: 0, at: 0 }, edges = [...before, ...after].filter((_, i) => (i + 1) % PIECE === 0), pieces = edges.map(() => 0);
-    const add = (n: number, key: "seq" | "at", at: number): void => {
-      const i = edges.findIndex((e) => at <= e[key]);
-      if (i >= 0) pieces[i] += n;
-    };
-    for (const [name, , where] of COUNTED) if (measures.includes(name)) store.all(`select seq from events where seq > ? and seq <= ? and ${where}`, first.seq, edges.at(-1)!.seq).forEach((r) => add(1, "seq", r.seq));
-    for (const [name, , where] of TIMED) if (measures.includes(name)) store.all(`select ended, (ended - began) / 60000.0 n from effects where ended > ? and ended <= ? and began is not null and ${where}`, first.at, edges.at(-1)!.at).forEach((r) => add(r.n, "at", r.ended));
-    return { was: pieces.slice(0, each / PIECE), now: pieces.slice(each / PIECE), tasks: after.length };
   }
 
   private question(id: string): string {

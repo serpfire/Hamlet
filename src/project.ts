@@ -1,6 +1,7 @@
 // A project's settings, read from its harness.json. One bad or unknown setting stops the service with every problem named.
 import type { Steps } from "./live.ts";
 import type { LiveErrors } from "./live-errors.ts";
+import type { NightMoves } from "./night-moves.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AskRule } from "./asks.ts";
@@ -8,6 +9,7 @@ import { RULES, type Rules } from "./engine.ts";
 import { PARTS } from "./rule.ts";
 import type { FarSetting } from "./far.ts";
 import type { Generated } from "./lists.ts";
+import { readLayout, type Layout } from "./places.ts";
 import type { Rerun } from "./flaky.ts";
 import type { Limits } from "./zone.ts";
 
@@ -62,9 +64,10 @@ export type Project = Readonly<{
   handoffAt: Readonly<Record<string, number>>;
   /** What a plan is held to before a builder gets it (planning.ts). `tests` is a program that says which test files a plan's checks run.
       With `lists`, a task says what else uses the part it changes and what was not looked up, with `cases` which cases its tests must prove, and with `scope` what is not part of it. The `reader` is a second agent that reads a plan
-      of at least `files` files, on a guarded path, or with `waiting` tasks behind it, for at most `minutes`. It is the builders' own model at their effort, unless it names another. With `gaps` the regular look back counts what builders had to ask,
-      with `base` a check that fails without the change too is not sent back (known.ts), and with `bites` work goes back when its new tests pass without it (bites.ts). `near` is a program that runs the tests a change most often breaks unnoticed, on the last commit of the checkout it stands in, before any review (near.ts). Each can be left out. */
-  planning: Readonly<{ tests?: string; lists?: boolean; cases?: boolean; scope?: boolean; gaps?: boolean; base?: boolean; bites?: boolean; hard?: boolean; seen?: boolean; near?: string; reader?: Readonly<{ provider?: string; model?: string; effort?: string; files: number; waiting: number; minutes: number }> }> | null;
+      of at least `files` files, on a guarded path, or with `waiting` tasks behind it, for at most `minutes`. It is the builders' own model, unless it names another, at the effort it names or the usual one. With `gaps` the regular look back counts what builders had to ask,
+      with `base` a check that fails without the change too is not sent back (known.ts), and with `bites` work goes back when its new tests pass without it (bites.ts). `near` is a program that runs the tests a change most often breaks unnoticed, on the last commit of the checkout it stands in, before any review (near.ts).
+      With `missed`, so many repairs a day of bugs that got past also name the test that would have shown the bug (missed.ts). Each can be left out. */
+  planning: Readonly<{ tests?: string; lists?: boolean; cases?: boolean; scope?: boolean; gaps?: boolean; base?: boolean; bites?: boolean; hard?: boolean; seen?: boolean; before?: boolean; missed?: number; near?: string; reader?: Readonly<{ provider?: string; model?: string; effort?: string; files: number; waiting: number; minutes: number }> }> | null;
   /** The programs a plan's checks may start with, such as "node --test" or "npm test". */
   allowChecks: readonly string[];
   /** How to run one failed test file by itself, for the checks that begin with `check`. FILE is the file, as the run printed it. */
@@ -81,6 +84,8 @@ export type Project = Readonly<{
   steps: Steps | null;
   /** How the errors that the live app logs are read, and how often (live-errors.ts). Left out, nobody watches them. */
   liveErrors: LiveErrors | null;
+  /** When at night Hamlet plays random presses on its own land queue, and how many plans (night-moves.ts). Left out, it does not. */
+  nightMoves: NightMoves | null;
   /** A file with what the owner decided before, one JSON object a line, or several. Read for `past_decisions`, and never shown to a builder. */
   decided: readonly string[];
   /** A file in the repo with the seconds a test file may take: `limitSeconds`, and `slow` for those that took longer when the limit
@@ -99,6 +104,8 @@ export type Project = Readonly<{
   githubAccount: boolean;
   reviewers: readonly Reviewer[];
   models: Readonly<Record<string, string>>;
+  /** The effort each provider's builders think with. One chosen for a single task goes before it, and left out, the provider's tool decides. */
+  efforts: Readonly<Record<string, string>>;
   /** In the order they go out, each only when a batch changes its `paths`. `verify` proves it works live. When that is red,
       `undo` puts back what was live, and the batch comes back out of main. */
   deploys: readonly Deploy[];
@@ -155,6 +162,8 @@ export type Project = Readonly<{
   /** The folder that holds the log of every question asked of the owner, for any session on this machine. Left out, none is written. */
   answers: string | null;
   batch: number;
+  /** The parts of the app, for the board, from a file beside harness.json (places.ts). Left out, the project's folders stand for them. */
+  map: Layout | null;
   /** The Guide page, which is there unless this is false. With `first`, the words of a first change to ask for, it also leads someone new
       through that one, and `then` is what it offers to ask for next. */
   guide: Readonly<{ first?: string; then?: string }> | null;
@@ -180,10 +189,13 @@ function isCommand(text: unknown): boolean {
 }
 
 const wholes = (of: any, names: readonly string[]): boolean => names.every((n) => Number.isInteger(of?.[n]) && of[n] > 0);
-const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
-  && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites, p.hard, p.seen].every((x) => x === undefined || typeof x === "boolean") && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
+const isPlanning = (p: any): boolean => typeof p === "object" && Object.keys(p).every((k) => ["tests", "lists", "cases", "scope", "reader", "gaps", "base", "bites", "near", "hard", "seen", "missed", "before"].includes(k)) && [p.tests, p.near].every((x) => ["string", "undefined"].includes(typeof x))
+  && [p.lists, p.cases, p.scope, p.gaps, p.base, p.bites, p.hard, p.seen, p.before].every((x) => x === undefined || typeof x === "boolean") && (p.missed === undefined || (Number.isInteger(p.missed) && p.missed > 0)) && (p.reader === undefined || (["string", "undefined"].includes(typeof p.reader?.provider) && wholes(p.reader, ["files", "waiting", "minutes"])));
 
-const DEFAULTS = { guide: {}, steps: null, liveErrors: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], follow: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
+/** How hard a model can be told to think, the least first. */
+export const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
+const DEFAULTS = { guide: {}, map: null, steps: null, liveErrors: null, nightMoves: null, planning: null, turn: null, answers: null, fileTimes: null, unusedCode: null, guides: {}, trial: null, handoffAt: {}, remote: "origin", main: "main", setup: [], setupWrites: [], landChecks: [], generated: [], early: [], small: {}, buildChecks: [], quickChecks: [], allowChecks: [], reruns: [], tests: [], asks: null, lookups: [], follow: [], decided: [], checkMinutes: 20, checkNetwork: false, internet: [], github: false, githubAccount: false, reviewers: [], models: {}, efforts: {}, deploys: [], preview: null, sources: [], track: null, takes: [], apiKeys: [], room: {}, far: [], batch: 6, rules: {} };
 
 /** What the practice site goes by where its own harness.json says nothing. That file is copied once, by the version someone began with, and
     an update never changes it. So what a later version adds for the practice site belongs here and not in demo/harness.json. */
@@ -229,13 +241,15 @@ export function readProject(file: string): Project {
     ...(all.asks === null || (typeof all.asks?.script === "string" && Object.values(all.asks.classes ?? { x: 0 }).every((c: any) => c === null || (Object.hasOwn(PARTS, c?.part) && typeof c.clear === "boolean")) && Array.isArray(all.asks.migrations ?? [])) ? [] : ["asks needs a script, and for each class a part of the rule and whether it can be cleared"]),
     ...(all.trial === null || ([all.trial?.name, all.trial?.rules].every((v) => typeof v === "string" && v !== "") && Number.isInteger(all.trial.each) && all.trial.each > 0) ? [] : ["trial needs a name, the file its rules are in, and each: how many tasks a side"]),
     ...(all.liveErrors === null || ([all.liveErrors?.where, all.liveErrors?.question].every((v) => typeof v === "string" && v !== "") && wholes(all.liveErrors, ["minutes", "days"]) && all.liveErrors.minutes >= 5 && (all.lookups ?? []).some?.((l: any) => l?.name === all.liveErrors.where && l.later === undefined)) ? [] : ["liveErrors needs where, one of the lookups that answer at once, a question, and the whole numbers minutes, 5 or more, and days"]),
+    ...(all.nightMoves === null || (Number.isInteger(all.nightMoves?.hour) && all.nightMoves.hour >= 0 && all.nightMoves.hour < 24 && wholes(all.nightMoves, ["plans"]) && all.nightMoves.plans <= 1000) ? [] : ["nightMoves needs an hour from 0 to 23, and plans, a whole number up to 1000"]),
     ...(all.answers === null || typeof all.answers === "string" ? [] : ["answers is not a folder"]),
     ...(all.fileTimes === null || (typeof all.fileTimes === "string" && /^[\w.-][\w./-]*$/.test(all.fileTimes)) ? [] : ["fileTimes is not the path of a file in the repo"]),
-    ...(all.planning === null || isPlanning(all.planning) ? [] : ["planning has tests, a command; lists, cases, scope, gaps, base, bites, hard and seen, true or false; and reader, with the whole numbers files, waiting and minutes"]),
+    ...(all.planning === null || isPlanning(all.planning) ? [] : ["planning has tests and near, each a command; lists, cases, scope, gaps, base, bites, hard, seen and before, true or false; missed, a whole number of repairs a day; and reader, with the whole numbers files, waiting and minutes"]),
     ...(Array.isArray(all.landChecks) ? all.landChecks : []).filter((c: any) => c?.off !== undefined && !(/^[a-z][a-z-]*$/.test(c.off?.name ?? "") && c.off.name !== "unused-code" && typeof c.off.run === "string" && c.off.run !== "")).map((c: any) => `landChecks: ${JSON.stringify(c)} needs in off a short lowercase name and a run`),
     ...(all.unusedCode === null || (typeof all.unusedCode === "string" && all.unusedCode !== "") ? [] : ["unusedCode is not a command"]),
     ...(all.guide === null || all.guide === false || (typeof all.guide === "object" && !Array.isArray(all.guide) && Object.entries(all.guide).every(([k, v]) => ["first", "then"].includes(k) && typeof v === "string" && v.trim() !== "")) ? [] : ["guide has first and then, each the words to ask for, or is false for no Guide page"]),
     ...(all.turn === null || typeof all.turn === "string" ? [] : ["turn is not a command"]),
+    ...(all.map === null || (typeof all.map === "string" && all.map !== "") ? [] : ["map is not the name of a file beside this one"]),
     ...(typeof all.github === "boolean" ? [] : ["github is not true or false"]),
     ...(typeof all.githubAccount === "boolean" ? [] : ["githubAccount is not true or false"]),
     ...(all.preview !== null && typeof all.preview?.run !== "string" ? ["preview.run is missing"] : []),
@@ -243,13 +257,14 @@ export function readProject(file: string): Project {
     ...(all.preview?.steers === undefined || (Array.isArray(all.preview.steers) && all.preview.steers.every((p: unknown) => typeof p === "string" && /^[\w./-]+\.[cm]?[jt]s$/.test(p))) ? [] : ["preview.steers is not a list of scripts, each by its exact path"]),
     ...(all.preview?.ports === undefined || (Array.isArray(all.preview.ports) && all.preview.ports.every((p: unknown) => Number.isInteger(p) && (p as number) > 1023 && (p as number) < 65536)) ? [] : ["preview.ports is not a list of port numbers"]),
     ...(Array.isArray(all.apiKeys) ? all.apiKeys : []).filter((p: any) => p !== "claude").map((p: any) => `apiKeys: ${JSON.stringify(p)} is not one; use "claude". Codex takes a key with codex login --with-api-key`),
+    ...(typeof all.efforts === "object" && all.efforts !== null && !Array.isArray(all.efforts) ? Object.entries(all.efforts) : [["efforts", null] as const]).filter(([who, effort]) => !["claude", "codex"].includes(who) || !EFFORTS.includes(effort as string)).map(([who, effort]) => `efforts: ${JSON.stringify({ [who]: effort })} needs a provider, claude or codex, and one of ${EFFORTS.join(", ")}`),
     ...(all.rules.helper === undefined || all.rules.helper === null || (Array.isArray(all.rules.helper.models) && all.rules.helper.models.length > 0 && all.rules.helper.models.every((m: any) => typeof m?.model === "string" && ["low", "medium", "high", "xhigh", "max"].includes(m.effort)) && all.rules.helper.models.at(-1).level === undefined && ["after", "perDay", "stopAt", "stopAtOpen"].every((k) => Number.isInteger(all.rules.helper[k]) && all.rules.helper[k] > 0)) ? [] : ["rules.helper needs models, each with a model and an effort and the last with no level of its own, and the whole numbers after, perDay, stopAt and stopAtOpen"]),
     ...Object.keys(all.rules).filter((k) => !(k in RULES)).map((k) => `rules.${k} is not a rule`),
   ];
   if (problems.length > 0) throw new Error(`${file}:\n${problems.join("\n")}`);
   const landChecks = all.landChecks.map((c: any) => (typeof c === "string" ? { run: c, paths: ["**"], slow: false } : { paths: ["**"], slow: false, ...c }));
   const preview = all.preview && { folder: ".", paths: ["**"], behind: [], steers: [], sizes: ["1440x900", "390x844", "2560x1440"], scheme: "light", looks: 2, most: 8, minText: 16, network: false, guides: [], also: [], ports: [], ...all.preview, ...(all.preview.access ? { access: resolve(at, all.preview.access) } : {}) };
-  return Object.freeze({ ...all, guide: all.guide || null, agents: resolve(at, "agents"), guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
+  return Object.freeze({ ...all, guide: all.guide || null, map: all.map === null ? null : readLayout(resolve(at, all.map)), agents: resolve(at, "agents"), guides: { rules: [], skills: [], ...all.guides }, trial: all.trial && { ...all.trial, rules: resolve(at, all.trial.rules) }, handoffAt: { default: 300_000, ...all.handoffAt }, room: { loadPerCore: 1.2, freeMemory: 0.25, cool: 0.15, testWidth: 8, landWait: 10, widthEnv: null, sessionGb: 12, ...all.room }, deploys: all.deploys.map((d: any) => ({ paths: ["**"], ...d })), preview, landChecks, early: all.early.map((c: any) => ({ paths: ["**"], ...c })), far: all.far.map((f: any) => ({ loadPerCore: 0.7, skip: [], ...f })), reruns: all.reruns.map((r: any) => ({ wrappers: [], ...r })), small, answers: all.answers === null ? null : resolve(at, all.answers), decided: all.decided.map((f: string) => resolve(at, f)), asks: all.asks === null ? null : { migrations: [], mirrors: [], ...all.asks }, repo: resolve(at, raw.repo), work: resolve(at, raw.work), rules: { ...RULES, ...all.rules } }) as unknown as Project;
 }
 
 /** Splits a check into a program and its arguments. Quotes group words; anything a shell would act on is refused. */

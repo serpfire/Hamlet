@@ -1,11 +1,12 @@
 // Handing a change to Hamlet out to be built. One is built at a time. A build ends at a pull request: merging it, and switching
-// it on, stay with whoever does that today.
+// it on, stay with whoever does that today. Where Hamlet is installed as a clone of its own code, it builds there itself, and a
+// build ends at a commit (self-build.ts).
 import { Refused } from "./engine.ts";
 import { BY_TYPE, type Row, type Store } from "./store.ts";
 
 /** Where one stands. `run` is the number of the tap it belongs to, so a second try is never taken for the first. */
-export type Stage = Readonly<{ stage: "handed" | "building" | "asks" | "ready" | "stopped" | "withdrawn"; since: number; run: number; note?: string }>;
-const STAGES = ["handed", "building", "asks", "ready", "stopped", "withdrawn"] as const, WORKING = ["building", "asks"], DAY = 86_400_000;
+export type Stage = Readonly<{ stage: "handed" | "building" | "asks" | "ready" | /** Put in where Hamlet itself is installed, and live with its next start (self-build.ts). */ "in" | "stopped" | "withdrawn"; since: number; run: number; note?: string }>;
+const STAGES = ["handed", "building", "asks", "ready", "in", "stopped", "withdrawn"] as const, WORKING = ["building", "asks"], DAY = 86_400_000;
 /** The job asks every minute. Quiet for longer than this, the computer that builds sleeps or the job is off. */
 const QUIET = 5 * 60_000;
 
@@ -37,7 +38,7 @@ export class Builds {
       if (this.builder() === null) throw new Refused(["nothing takes builds yet: the job on the computer that builds is not switched on"]);
       if (!this.waits(id)) throw new Refused([`improvement ${id} is not waiting to be built`]);
       const now = this.stages().get(id)?.stage;
-      if (now && now !== "stopped" && now !== "withdrawn") throw new Refused([now === "ready" ? `improvement ${id} is built already and waits to go live` : `improvement ${id} is handed out already`]);
+      if (now && now !== "stopped" && now !== "withdrawn") throw new Refused([now === "ready" || now === "in" ? `improvement ${id} is built already and waits to go live` : `improvement ${id} is handed out already`]);
       this.store.event("improvement.handed", String(id));
     });
   }
@@ -73,7 +74,7 @@ export class Builds {
   /** How the job says it goes. Told again, the same changes nothing, and what was withdrawn stays so. */
   tell(id: number, run: number, stage: string, note = ""): void {
     if (!["building", "asks", "ready", "stopped"].includes(stage)) throw new Refused(["state is building, asks, ready or stopped"]);
-    if (stage === "ready" && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(note)) throw new Refused(["a build that is ready names its pull request"]);
+    if (stage === "ready" && !/^(?:https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|[0-9a-f]{40})$/.test(note)) throw new Refused(["a build that is ready names its pull request, or its commit when it was built where Hamlet is installed"]);
     this.store.tx(() => {
       const at = this.stages().get(id);
       if (!at || at.run !== run) throw new Refused([`improvement ${id} has no build ${run}`]);
@@ -82,11 +83,21 @@ export class Builds {
     });
   }
 
+  /** What became of one that was ready here: it is put in, or it is out of the way so that it can be built again. */
+  settle(id: number, run: number, stage: "in" | "stopped", note: string): void {
+    this.store.tx(() => {
+      const at = this.stages().get(id);
+      if (!at || at.run !== run || !["ready", "in"].includes(at.stage)) throw new Refused([`improvement ${id} has no build ${run} that is ready`]);
+      this.note(id, stage, run, note.slice(0, 500));
+    });
+  }
+
   private note(id: number, stage: string, run: number, note = ""): void {
     this.store.event(`improvement.${stage}`, String(id), { run, ...(note ? { note } : {}) });
   }
 
-  private waits(id: number): boolean {
+  /** Whether it is still wanted: accepted, and not built yet. */
+  waits(id: number): boolean {
     return this.store.one("select 1 from improvements where id = ? and state = 'accepted' and built is null", id) !== undefined;
   }
 }

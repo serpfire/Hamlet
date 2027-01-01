@@ -1,12 +1,19 @@
 {
   "limitSeconds": 10,
   "slow": {
+    "test/bank-cases.test.ts": 12,
+    "test/bank.test.ts": 17,
     "test/hold.test.ts": 11.3,
     "test/loading.test.ts": 32.2,
     "test/look.test.ts": 40.9,
+    "test/model-day.test.ts": 12,
     "test/place.test.ts": 10.6,
     "test/queue.test.ts": 330.5,
+    "test/replay-cases.test.ts": 12.6,
+    "test/replay-once.test.ts": 15,
+    "test/replays.test.ts": 12,
     "test/review.test.ts": 27.2,
+    "test/self-build.test.ts": 15,
     "test/tour.test.ts": 14.3
   }
 }

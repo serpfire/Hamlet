@@ -5,12 +5,12 @@ import { wake } from "./wakes.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { agentProblems, instructions } from "./agents.ts";
 import { AgentTools } from "./agent-tools.ts";
 import { AnswerLog } from "./answers.ts";
-import { Audits } from "./audit/run.ts";
+import { Audits, escapedIn } from "./audit/run.ts";
 import { asleep, stirs } from "./awake.ts";
 import { Checks } from "./checks.ts";
 import { claudeWorker, LOOKUP_LIMIT_MS } from "./claude.ts";
@@ -31,9 +31,14 @@ import { Handoffs, handoffs as handoffsMade } from "./handoff.ts";
 import { letGo, letGoWhenOver } from "./hold.ts";
 import { Learning } from "./learn.ts";
 import { Live } from "./live.ts";
+import { makeLoop } from "./loop.ts";
+import { LIVE } from "./line.ts";
+import { besideHamlet } from "./model-runs.ts";
 import { LiveWatch } from "./live-errors.ts";
+import { NightRun } from "./night-moves.ts";
 import { Looks } from "./look.ts";
 import { needs } from "./needs.ts";
+import { answered, reminder, shut } from "./requests.ts";
 import { answering, status, update, words } from "./updates.ts";
 import { answerMcp, said } from "./mcp.ts";
 import { actorOf, isRelay, named, ownersWord, quoted } from "./who.ts";
@@ -44,6 +49,7 @@ import { PlanReader } from "./plan-reader.ts";
 import { Planning } from "./planning.ts";
 import { mailText, makePorts, type Worker } from "./ports.ts";
 import { keepSession, Plans, sessionOf } from "./plans.ts";
+import { Points, type Advise } from "./points.ts";
 import { Previews, standIn } from "./preview.ts";
 import { Pages } from "./pages.ts";
 import { POWERS, powerOn, powersNow, type Power } from "./powers.ts";
@@ -63,15 +69,20 @@ import { Connectors, signedOut } from "./connectors.ts";
 import { GithubLogin } from "./github-login.ts";
 import { connectionTools, connectorsLine } from "./connections.ts";
 import { Finish } from "./finish.ts";
+import { Combine } from "./combine.ts";
+import { Gather } from "./gather.ts";
+import { AppMap, mapTools } from "./app-map.ts";
+import { here, Meaning } from "./meaning.ts";
+import { Same } from "./same.ts";
 import { Shelf } from "./shelf.ts";
 import { Accept } from "./accept.ts";
 import { Sources, type Exec } from "./sources.ts";
 import { Last } from "./last.ts";
-import { Store, type Row } from "./store.ts";
+import { LEFT, Store, type Row } from "./store.ts";
 import { farPlace } from "./far.ts";
 import { Team } from "./team.ts";
 import { readNow, Zone } from "./zone.ts";
-import { atWork } from "./at-work.ts";
+import { atWork, spentBy } from "./at-work.ts";
 import { Progress } from "./progress.ts";
 import { batchRun, runOf, slowest } from "./timeline.ts";
 import { workPaused } from "./tuning.ts";
@@ -115,11 +126,12 @@ const POWER_WORDS: Readonly<Record<Power, string>> = {
   "undo-live": "undo_live takes one live change out when it does harm. Mend forward when that is as quick and nobody is hurt meanwhile.",
   "live-errors": "The live app's errors are read for you, and you hear of what is new or rising. Find the cause, then repair it, freeze deploys, or undo the change it began with. Never write to production, delete there or change billing.",
   "shelve-items": "shelve_item closes or parks a tracker item that the owner decided against, so that nobody builds it later. It needs the owner's own answer, and a second reader who agrees that it covers that item.",
+  "combine-items": "combine_items makes one tracker item of several that ask for the same work. The owner does it on the Work page. You may only on a plain yes in this chat to a message of yours that names each of them by its id.",
   "close-done": "close_done closes a tracker item that is finished, on proof: its live commits, or the owner's word. Close each one as soon as it is proven, and never leave finished work open.",
   "live-steps": "live_step runs one step of a fixed list on the live app, and this one is not yours alone: each run needs the owner's own yes to exactly that. Tell the owner how each ended.",
 };
 /** The powers that this project has a use for. */
-const usable = (watched: boolean, steps: boolean, shelves: boolean): Power[] => (Object.keys(POWERS) as Power[]).filter((p) => (p !== "live-errors" || watched) && (p !== "live-steps" || steps) && ((p !== "shelve-items" && p !== "close-done") || shelves));
+const usable = (watched: boolean, steps: boolean, shelves: boolean, combines: boolean): Power[] => (Object.keys(POWERS) as Power[]).filter((p) => (p !== "combine-items" || combines) && (p !== "live-errors" || watched) && (p !== "live-steps" || steps) && ((p !== "shelve-items" && p !== "close-done") || shelves));
 const powersLine = (store: Store, given: readonly Power[]): string => {
   const on = given.filter((p) => powerOn(store, p));
   return on.length === 0 ? "" : `\n- the owner lets you do these alone. Each use is told to the owner at once as your own act, and none of them may be used to widen what you may do:\n${on.map((p) => `  - ${POWER_WORDS[p]}`).join("\n")}`;
@@ -194,6 +206,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   const queue = new Queue(engine, repo, checks);
   const looks = project.preview ? new Looks(engine, repo) : undefined;
   const learning = new Learning(engine), progress = new Progress(store, learning);
+  progress.escaped = () => escapedIn(audits.of(30).answer);
   const files = new Files(store, project.work);
   engine.onDone = (task, nothing) => queue.join(task, nothing);
   const plans = new Plans(engine, project);
@@ -271,13 +284,27 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   agents.protects = { project, tree: (task) => repo.tree(task) };
   const watch = project.liveErrors === null ? undefined : new LiveWatch(engine, team, project.liveErrors);
   const live = new Live(engine, repo, rulings, ports.reviews, zone.enter), shelf = sources.shelves ? new Shelf(engine, sources, rulings, ports.reviews) : undefined, finish = shelf && new Finish(engine, project, repo, sources, shelf, rulings, ports.reviews), accept = new Accept(engine, learning, rulings, ports.reviews);
-  const powers = usable(watch !== undefined, project.steps !== null, shelf !== undefined);
+  const meaning = options.workers ? null : new Meaning(store, here(join(project.work, "meaning"))), gather = new Gather(engine, sources, repo, new Same(store), meaning);
+  // Which points of items that become one should come along is recommended by the builders' own model, with no tool and in an empty folder, since all it goes by is in its brief.
+  const advise: Advise = async (prompt, form, signal) => {
+    const provider = project.rules.mainProvider, cwd = join(project.work, "picks"), rests = engine.resting().get(provider);
+    if (rests !== undefined) throw new Error(rests);
+    mkdirSync(cwd, { recursive: true });
+    const { value, tokens } = await ports.reviews.readAt(`picks#0:${store.now()}`, { provider, model: project.models[provider], effort: "low", bare: true }, prompt, form, cwd, "Recommending what comes along", signal);
+    return store.event("item.advised", "service", { tokens }), value;
+  };
+  const points = new Points(engine, sources, { advise, meaning }), combine = new Combine(engine, sources, gather, rulings, points);
+  const map = new AppMap(engine, sources, gather, repo, project.map), sorted = new Last(() => map.view());
+  sources.map = map;
+  const powers = (): Power[] => usable(watch !== undefined, project.steps !== null, shelf !== undefined, sources.combines);
   team.long = (lookup, question) => live.look(lookup, question);
-  const answers = new Pages();
+  const answers = new Pages(), loop = makeLoop({ engine, project, repo, learning, progress, audits, ...(planning ? { planning } : {}), workers, beside: options.workers ? null : besideHamlet(resolve(file), () => { const { CODEX_HOME } = plans.envNow("codex"); return { ...plans.envNow("claude"), ...(CODEX_HOME === undefined ? {} : { CODEX_HOME }) }; }) });
   const tools: ReturnType<typeof makeTools> = {
     ...(news === null ? {} : newsTools(news, tellNews)),
     ...(connections === null ? {} : connectionTools(connections)),
-    ...makeTools(engine, queue, project, plans, learning, previews, sources, closeSession, misfit, rulings, team, progress, planning, watch, live, shelf, accept, settings, finish),
+    ...loop.tools,
+    ...mapTools(map),
+    ...makeTools(engine, queue, project, plans, learning, previews, sources, closeSession, misfit, rulings, team, progress, planning, watch, live, shelf, accept, settings, finish, gather, combine),
     next_part: { about: "The next part of an answer that was too long for one. The part before it gives its name and number.", args: { answer: { type: "string", about: "the answer's name, such as whats_stuck-3" }, part: { type: "integer", about: "which part" } }, run: (a) => answers.part(a.answer, a.part) },
     // A thumbs up on a question the orchestrator asked is told at once, since it is a yes. On anything else it asks for nothing
     // and starts no turn: the orchestrator hears of it with its next line. A thumbs down is told at once.
@@ -296,7 +323,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   /** One page of the chat, newest page first, its lines in order. It is one history, whatever session or plan they were said in.
       `which` is what the owner reads, or all that the orchestrator was told. `read` is when the orchestrator was given a line. */
   const chatPage = (before: number, most = 40, which = FOR_OWNER, ...given: string[]): object[] => {
-    const page = store.all(`select seq, at, type, data, (select json_array(began) from effects where kind = 'chat' and json_extract(effects.data, '$.line') = events.seq) read from events where ${which} and seq < ? order by seq desc limit ?`, ...given, before, most).reverse();
+    const page = store.all(`select seq, at, type, data, (select json_array(began) from effects where kind = 'chat' and queued >= 0 and json_extract(effects.data, '$.line') = +events.seq) read from events where ${which} and seq < ? order by seq desc limit ?`, ...given, before, most).reverse();
     // The emoji left on each line: the orchestrator's on the owner's, and the owner's thumbs on any.
     const left = Map.groupBy(page.length === 0 ? [] : store.all("select data from events where ref = ? and type in ('chat.react', 'chat.rated') and seq > ? order by seq", ORCHESTRATOR, page[0].seq).map((e) => JSON.parse(e.data)), (x) => x.line);
     const emoji = (seq: number): object => (left.has(seq) ? { emoji: [...new Set(left.get(seq)!.map((x) => x.emoji ?? (x.thumb === "up" ? "👍" : "👎")))] } : {});
@@ -324,10 +351,10 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   };
   /** The orchestrator is told what agents may do in the app, or it plans what none of them can. */
   const briefingNow = (): string => instructions("orchestrator", project, { orchestrator_decides: LEADS, owner_decides: OWNERS, code_rules: instructions("code-rules", project) },
-    `${goals()}${powersLine(store, powers)}${connections === null ? "" : connectorsLine(connections.claude)}${project.planning ? `\n${PLANS}` : ""}${project.preview?.about ? `\n\nOf the app itself, each agent is told: ${project.preview.about}` : ""}`);
+    `${goals()}${powersLine(store, powers())}${connections === null ? "" : connectorsLine(connections.claude)}${project.planning ? `\n${PLANS}` : ""}${project.preview?.about ? `\n\nOf the app itself, each agent is told: ${project.preview.about}` : ""}`);
   /** One line to the orchestrator is one turn of its own session, in a read-only copy of main. */
   const chat = async (effect: Row, signal: AbortSignal): Promise<void> => {
-    const { text: line, question, decision, by, on } = JSON.parse(effect.data), likes = liked(), text = `${likes?.note ?? ""}${effect.starts > 1 ? CUT_OFF : ""}${line}`;
+    const { text: line, question, decision, by, on } = JSON.parse(effect.data), likes = liked(), text = `${reminder(store)}${likes?.note ?? ""}${effect.starts > 1 ? CUT_OFF : ""}${line}`;
     // A session that began on older instructions is given today's once, before its next line.
     const briefing = briefingNow(), briefed = createHash("sha256").update(briefing).digest("hex"), stale = store.setting("briefed") !== briefed;
     let words: string, failed = false;
@@ -381,15 +408,16 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     if (!now && !was) throw new Refused(["that is no longer on the Progress screen. Load the page again"]);
     return now ?? { title: String(was).split("\n")[0].slice(2), shows: "It is no longer on the page." };
   };
-  /** `on` is the part of the Progress screen that the owner's words are about. They then stand under its name. */
-  const tell = (from: string, words: string, on?: string, by = from): void => {
+  /** `on` is the part of the Progress screen that the owner's words are about. They then stand under its name. `request` is what they answer. */
+  const tell = (from: string, words: string, on?: string, by = from, request?: number): void => {
     const about = on === undefined ? null : subject(on), text = about ? `> ${about.title}\n\n${words}` : words;
     if (from === "owner") stirs(engine);
     store.tx(() => {
       if (from === "owner") letGo(store, "The owner wrote");
+      const settles = from === "owner" && request !== undefined && shut(store, request, "The owner answered it") ? answered(request) : "";
       const n = store.one("select count(*) n from effects where kind = 'chat'")!.n + 1;
       store.event("chat.line", ORCHESTRATOR, { from, text, ...(from === "session" ? { by } : {}), ...(about ? { on } : {}) });
-      engine.effect(`chat:${n}`, "chat", ORCHESTRATOR, { by: from, line: store.one("select max(seq) seq from events")!.seq, ...(about ? { on } : {}), text: files.forAgent(from !== "owner" ? `[${from}] ${text}` : about ? `${beside(about.shows)}\n\n${text}` : text) });
+      engine.effect(`chat:${n}`, "chat", ORCHESTRATOR, { by: from, line: store.one("select max(seq) seq from events")!.seq, ...(about ? { on } : {}), text: settles + files.forAgent(from !== "owner" ? `[${from}] ${text}` : about ? `${beside(about.shows)}\n\n${text}` : text) });
     });
   };
 
@@ -404,10 +432,11 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     event(type, ref, data);
     sources.heard(type, ref);
     // One plan of a provider is used at a time, so nothing goes on being read on the last one after a switch.
-    if (type === "plan.switched" || type === "plan.stopped") reader?.drop();
+    if (type === "plan.switched" || type === "plan.stopped") reader?.drop(), queueMicrotask(loop.minute);
     // Whoever signed in and started Claude again finds the connectors there.
     if ((type === "plan.switched" || type === "plan.started") && ref === "claude") queueMicrotask(() => void connections?.claude.retry().catch((error) => console.error("connectors:", error)));
     if (type === "task.done") queueMicrotask(() => learning.taskDone());
+    if (type === "learn.looked") queueMicrotask(loop.looked);
     // The owner has answered, dismissed or closed something on a screen, so work that waited for that look may go on.
     if (["tour.answered", "tour.dismissed", "tour.closed"].includes(type)) queueMicrotask(() => store.tx(() => engine.looked(ref)));
     if (type === "task.failed") queueMicrotask(() => tell("harness", `${ref} has failed and will not be tried again by itself: ${(data as any).why}. Read its evidence and settle it.`));
@@ -456,20 +485,23 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   const state = (): object => ({
     project: project.name, guide: project.guide, now: Date.now(), slots: engine.rules.slots, providers: engine.rules.providers, workPaused: workPaused(store), news: news?.card() ?? null,
     swarms: store.all("select * from swarms order by rowid desc"),
-    tasks: store.all("select t.id, t.swarm, t.key, t.title, t.state, t.attempt, t.kind, t.files, coalesce(a.provider, t.provider) provider, a.turns, a.note, (select substr(json_extract(e.data, '$.text'), 1, 240) from events e where e.type = 'worker.said' and e.ref = a.id order by e.seq desc limit 1) said, c.state car, c.batch , coalesce(a.id in (select ref from effects where kind = 'review' and state != 'done'), 0) reviewing, m.small from tasks t left join commits m on m.task = t.id left join attempts a on a.task = t.id and a.n = t.attempt left join cars c on c.task = t.id order by t.rowid"),
+    // All that ever were, so of each only what the lists show, and what an agent says only until it is over. Its files are on the task's own page.
+    tasks: store.all("select t.id, t.swarm, t.key, t.title, t.state, t.attempt, t.kind, coalesce(a.provider, t.provider) provider, a.turns, case when t.state not in ('done', 'dropped') then (select substr(json_extract(e.data, '$.text'), 1, 240) from events e where e.type = 'worker.said' and e.ref = a.id order by e.seq desc limit 1) end said, c.state car, c.batch , coalesce(a.id in (select ref from effects where kind = 'review' and state != 'done' and queued >= 0), 0) reviewing, m.small from tasks t left join commits m on m.task = t.id left join attempts a on a.task = t.id and a.n = t.attempt left join cars c on c.task = t.id order by t.rowid"),
     deps: store.all("select task, needs from deps"),
     decisions: store.all("select d.*, t.title from decisions d join tasks t on t.id = d.task order by d.rowid desc limit 200").map((d) => ({ ...d, who: d.by === null ? null : named(d.by) })),
-    cars: store.all("select c.*, t.title from cars c join tasks t on t.id = c.task order by case c.state when 'batched' then 0 when 'queued' then 1 when 'held' then 2 when 'ejected' then 3 else 4 end, c.rank desc, c.rowid"),
+    // Those on their way, with the landed ones of a batch that is still going live. A batch that is over names its own.
+    cars: store.all("select c.*, t.title from cars c join tasks t on t.id = c.task where c.state in ('batched', 'queued', 'held', 'ejected') or (c.state = 'landed' and c.batch in (select id from batches where state in " + LIVE + ")) order by case c.state when 'batched' then 0 when 'queued' then 1 when 'held' then 2 when 'ejected' then 3 else 4 end, c.rank desc, c.rowid"),
     batches: store.all("select * from batches order by id desc limit 30"),
     powers: powersNow(store), paused: queue.paused, frozen: queue.frozen, owed: queue.owed, focus: engine.focus, crowded: engine.crowded(), noGithub: noRelay ?? account?.problem() ?? null, testsWait: zone.waiting(), main: project.rules.mainProvider, tracks: project.track !== null, resting: Object.fromEntries(engine.resting()), needs: needs(engine, queue, sources).map((n) => ({ ...n, seen: n.task !== undefined && looks !== undefined && looks.stands(n.task) })), status: status(engine, queue), when: queue.forecast(),
-    plans: plans.list(), screens: store.all("select l.task, t.title, t.state, max(l.look) looks, max(l.at) at from looks l join tasks t on t.id = l.task group by l.task order by at desc limit 12").map((x) => ({ ...x, tour: tourOf(engine, x.task), settled: settled(engine, x.task), waits: engine.looking(x.task) })), also: looks ? Object.fromEntries(store.all("select distinct l.task from looks l join tasks t on t.id = l.task where t.state != 'dropped'").map((l) => [l.task, looks.also(l.task)]).filter(([, a]) => a.length > 0)) : {}, asleep: asleep(store),
-    cleared: store.all("select e.at, e.ref task, e.data, t.title from events e join tasks t on t.id = e.ref where e.type = 'change.settled' and (json_extract(e.data, '$.by') = 'orchestrator' or json_extract(e.data, '$.by') glob 'session:*') order by e.seq desc limit 12").map((e) => { const { words: why, by } = JSON.parse(e.data); return { at: e.at, task: e.task, title: e.title, why: by === "orchestrator" ? why : `By ${named(by)}: ${why}` }; }),
-    spend: store.all("select substr(e.ref, 1, instr(e.ref, '#') - 1) task, sum(json_extract(e.data, '$.tokens')) tokens, sum(json_extract(e.data, '$.turns')) turns, sum(json_extract(e.data, '$.ms')) ms from events e where e.type in ('worker.turn', 'worker.review') group by 1"),
+    plans: plans.list(), screens: store.all("select l.task, t.title, t.state, l.looks, l.at from (select task, max(look) looks, max(at) at from looks group by task order by at desc limit 24) l join tasks t on t.id = l.task order by l.at desc limit 12").map((x) => ({ ...x, tour: tourOf(engine, x.task), settled: settled(engine, x.task), waits: engine.looking(x.task) })), also: looks ? Object.fromEntries(looks.shown().map((task) => [task, looks.also(task)]).filter(([, a]) => a.length > 0)) : {}, asleep: asleep(store),
+    cleared: store.all("select e.at, e.ref task, e.data, t.title from events e join tasks t on t.id = e.ref where e.type = 'change.settled' and e.seq > 0 and (json_extract(e.data, '$.by') = 'orchestrator' or json_extract(e.data, '$.by') glob 'session:*') order by e.seq desc limit 12").map((e) => { const { words: why, by } = JSON.parse(e.data); return { at: e.at, task: e.task, title: e.title, why: by === "orchestrator" ? why : `By ${named(by)}: ${why}` }; }),
+    spend: [...spentBy(store)].map(([task, tokens]) => ({ task, tokens })),
     messages: store.all("select m.id, m.sender, m.recipient, m.kind, m.body, m.turn is not null read from messages m order by m.id desc limit 100"),
     sessions: processes.list(), handoffs: Object.fromEntries(Object.entries(project.handoffAt)), marks: sources.marks(), areas: sources.ordered ? sources.areas() : null, waitsForChoice: sources.waitsForChoice, places: search.places(),
-    shipped: store.all("select c.task, t.title, t.swarm, c.batch, c.landed, max(e.at) at from events e join cars c on c.task = e.ref join tasks t on t.id = c.task where e.type = 'car.live' and c.state = 'landed' group by c.task order by at desc limit 300"),
+    // One can go live more than once, after it was rolled back, so more are read than are shown.
+    shipped: store.all("select c.task, t.title, t.swarm, c.batch, c.landed, max(e.at) at from (select ref, at from events where type = 'car.live' and seq > 0 order by seq desc limit 900) e join cars c on c.task = e.ref join tasks t on t.id = c.task where c.state = 'landed' group by c.task order by at desc limit 300"),
     chat: chatPage(Number.MAX_SAFE_INTEGER), memory: learning.list(), memoryRoom: learning.room(),
-    thinking: store.one("select 1 from effects where kind = 'chat' and state != 'done'") !== undefined,
+    thinking: store.one(`select 1 from effects where kind = 'chat' and ${LEFT}`) !== undefined,
     answering: answering(store),
   });
 
@@ -576,8 +608,13 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       if (url.pathname === "/api/do") return json(response, 200, { result: await act(request, sent) });
       const { by } = actorOf(store, request.headers, sent), from = by === "owner" ? "owner" : "session";
       if (url.pathname === "/api/build" && by !== "owner") throw new Refused(["only the owner builds from the Work page. A session writes to the chat instead"]);
-      if (url.pathname === "/api/build" && typeof sent.source === "string" && Array.isArray(sent.ids) && sent.ids.length > 0 && sent.ids.every((i: unknown) => typeof i === "string")) return (tell("owner", await sources.ask(sent.source, sent.ids)), json(response, 200, { ok: true }));
-      if (url.pathname === "/api/chat" && typeof sent.text === "string" && sent.text.trim() !== "") return (tell(from, sent.text, from === "owner" && typeof sent.on === "string" ? sent.on : undefined, by), json(response, 200, { ok: true }));
+      if (url.pathname === "/api/build" && typeof sent.source === "string" && Array.isArray(sent.ids) && sent.ids.length > 0 && sent.ids.every((i: unknown) => typeof i === "string")) {
+        const [asked, near] = await Promise.all([sources.ask(sent.source, sent.ids), gather.pressed(sent.ids)]);
+        return (tell("owner", `${asked}${near}`), json(response, 200, { ok: true }));
+      }
+      // What the items of these groups share, and what the owner is to pick from, asked for again until all of it is there.
+      if (url.pathname === "/api/points" && Array.isArray(sent.groups) && sent.groups.length <= 8 && sent.groups.every((g: unknown) => Array.isArray(g) && g.length > 1 && g.length <= 31 && g.every((i) => typeof i === "string"))) return json(response, 200, { groups: await points.page(sent.groups) });
+      if (url.pathname === "/api/chat" && typeof sent.text === "string" && sent.text.trim() !== "") return (tell(from, sent.text, from === "owner" && typeof sent.on === "string" ? sent.on : undefined, by, Number.isInteger(sent.request) ? sent.request : undefined), json(response, 200, { ok: true }));
       if (url.pathname === "/api/seen") return (by === "owner" && progress.seen(), json(response, 200, { ok: true }));
       return json(response, 404, { error: "no such action" });
     }
@@ -593,7 +630,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       return void response.writeHead(303, { ...HEADERS, Location: link }).end();
     }
     if (url.pathname === "/api/state") return json(response, 200, state());
-    if (url.pathname === "/api/settings") return json(response, 200, { ...settings.page(Object.hasOwn(tools, "switch_power") ? powers : null), connections: connections === null ? null : { claude: connections.claude.page(), github: connections.github.page() } });
+    if (url.pathname === "/api/settings") return json(response, 200, { ...settings.page(Object.hasOwn(tools, "switch_power") ? powers() : null), connections: connections === null ? null : { claude: connections.claude.page(), github: connections.github.page() } });
     if (url.pathname === "/api/chat") {
       // What was said beside one part of the Progress screen.
       const on = url.searchParams.get("on");
@@ -605,8 +642,19 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       return json(response, 200, { lines: chatPage(after + 1) });
     }
     if (url.pathname === "/api/sources") return json(response, 200, url.searchParams.has("last") ? { last: work.last } : await work.fresh());
+    if (url.pathname === "/api/alike") {
+      // Beside what is picked on the Work page, what goes with it. With nothing picked, all that looks like one piece of work.
+      const ids = url.searchParams.getAll("id").slice(0, 40);
+      if (!gather.works) return json(response, 200, { works: false });
+      if (ids.length > 0) return json(response, 200, { works: true, ...(await gather.near({ items: ids }, { some: true })) });
+      const all = await gather.groups(), cannot = sources.combines ? await combine.hindered(all.groups) : [];
+      return json(response, 200, { works: true, combines: sources.combines, at: store.now(), ...all, groups: all.groups.map((g, i) => ({ ...g, cannot: cannot[i] ?? null })), kept: await gather.kept(), combined: combine.lately() });
+    }
     if (url.pathname === "/api/agents") return json(response, 200, atWork(store, processes.list(), zone.seats(), project.reviewers.map((x) => x.name)));
     if (url.pathname === "/api/undo") return json(response, 200, await queue.undoLook(url.searchParams.get("task") ?? ""));
+    if (url.pathname === "/api/map") return json(response, 200, url.searchParams.has("last") ? { last: sorted.last } : await sorted.fresh());
+    if (url.pathname === "/api/map/part") return json(response, 200, await map.near(url.searchParams.get("at") ?? ""));
+    if (url.pathname === "/api/map/item") return json(response, 200, await map.item(url.searchParams.get("id") ?? ""));
     if (url.pathname === "/api/areas") return json(response, 200, url.searchParams.has("last") ? { last: far.last } : await far.fresh());
     if (url.pathname === "/api/search") return json(response, 200, { hits: await search.find(url.searchParams.get("place") ?? "", (url.searchParams.get("q") ?? "").slice(0, 200)) });
     if (url.pathname === "/api/session") {
@@ -622,6 +670,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     }
     if (url.pathname === "/api/audit") return json(response, 200, audits.of(Math.min(90, Math.max(1, Math.round(Number(url.searchParams.get("days"))) || 7))));
     if (url.pathname === "/api/progress") return json(response, 200, progress.page());
+    if (url.pathname.startsWith("/api/loop/")) return json(response, 200, (await loop.page(url.pathname.slice(10), url.searchParams)) ?? {});
     if (url.pathname === "/api/runs") return json(response, 200, slowest(store, Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7)), url.searchParams.get("size") === "small"));
     if (url.pathname === "/api/batch") {
       const run = batchRun(store, Number(url.searchParams.get("id")));
@@ -677,7 +726,9 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   // What each session uses is read while someone is looking, and often enough otherwise to stop one that runs away.
   const watchSessions = async (): Promise<void> => {
     await processes.measure();
-    for (const p of processes.list().filter((x) => x.memory > project.room.sessionGb * 1e9)) {
+    // Several agents that are kept as one may take as much as they all could, but never more than half of this machine, or nothing would end one that runs away.
+    const one = project.room.sessionGb * 1e9, most = (agents = 1): number => Math.max(one, Math.min(agents * one, totalmem() / 2));
+    for (const p of processes.list().filter((x) => x.memory > most(x.agents))) {
       store.event("session.too-big", p.ref, { what: p.what, memory: p.memory });
       await closeSession(p.pid, "harness");
     }
@@ -691,7 +742,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   };
   const sweep = setInterval(() => void tidy().catch((error) => console.error("worktrees:", error)), 3_600_000);
   void tidy().catch((error) => console.error("worktrees:", error));
-  const versions = setInterval(tellNews, 3_600_000);
+  const versions = setInterval(tellNews, 3_600_000), looping = setInterval(loop.minute, 60_000);
   tellNews();
   const pulse = setInterval(() => void feel().catch((error) => console.error("machine:", error)), 15_000);
 
@@ -727,14 +778,16 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   /** With the loose ends below it. A tracker that does not answer keeps nobody from hearing of the free places. */
   const sayFree = async (text: string): Promise<void> => {
     const ends = !sources.ordered ? "" : await sources.looseEnds().then(endsWords).catch((error: Error) => (console.error("loose ends:", error), `\n\nThe loose ends could not be read: ${error.message}`));
-    tell("harness", `${text}${ends}`);
+    const alike = await gather.news().catch((error: Error) => (console.error("items that are alike:", error), ""));
+    tell("harness", `${text}${ends}${alike}`);
   };
   const updates = setInterval(() => { try { letGoWhenOver(store); wake(store, (text) => tell("harness", text)); queue.endPause(); fill(engine, sayFree, sources.waitsForChoice); inform(); } catch (error) { console.error("updates:", error); } }, 10_000);
   const reading = setInterval(() => void reader?.next().catch((error) => console.error("plan reader:", error)), 10_000);
   const log = project.answers === null ? null : new AnswerLog(store, project.answers);
   log?.tick();
   const logging = setInterval(() => log?.tick(), 3000);
-  const watching = setInterval(() => void watch?.tick((text) => tell("harness", text)), 30_000);
+  const night = new NightRun(store, project.nightMoves, zone.enter);
+  const watching = setInterval(() => (void watch?.tick((text) => tell("harness", text)), void night.tick((text) => tell("harness", text))), 30_000);
   const beat = setInterval(() => pages.forEach((p) => p.write(": here\n\n")), 20_000);
 
   return {
@@ -743,6 +796,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     stop: async () => {
       clearInterval(beat);
       clearInterval(watching);
+      await night.stop();
       clearInterval(logging);
       clearInterval(updates);
       clearInterval(reading);
@@ -755,6 +809,8 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
       clearInterval(sessionPulse);
       clearInterval(sweep);
       clearInterval(versions);
+      clearInterval(looping);
+      await loop.stop();
       news?.stop();
       clearInterval(follow);
       plans.stop();

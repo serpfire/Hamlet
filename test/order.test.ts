@@ -6,7 +6,7 @@ import { ranked, type Order, type Piece } from "../src/order.ts";
 import { unlocks } from "../src/plan.ts";
 import type { Queue } from "../src/queue.ts";
 import type { Repo } from "../src/repo.ts";
-import { beads, Sources } from "../src/sources.ts";
+import { beads, eachIn, Sources } from "../src/sources.ts";
 import { Store } from "../src/store.ts";
 
 const piece = (id: string, more: Partial<Piece> & { on?: string[] } = {}): Piece => {
@@ -59,6 +59,25 @@ test("beads are read with their links, and a short answer from br is refused", a
   const br = (listed: unknown[]) => beads("/", async (_c, args) => JSON.stringify(args[0] === "list" ? listed : args.includes("bd-9") ? [{ id: "bd-9", status: "deferred" }] : shown));
   assert.deepEqual(await br([{ id: "bd-1" }]).pieces!(), [{ id: "bd-1", title: "A", status: "open", priority: 4, epic: false, assignee: null, labels: [], parent: "bd-9", parked: true, deps: [{ id: "bd-2", open: true }, { id: "bd-3", open: false }], above: [{ id: "bd-9", deferred: true }] }]);
   await assert.rejects(br([{ id: "bd-1" }, { id: "bd-2" }]).pieces!(), /1 of 2/);
+});
+
+test("a list of br is read one item at a time, whatever stands in its texts, and what is no list says so", async () => {
+  const odd = [{ id: "a", text: 'say "hi" {[ \\ ] }', in: ["}", '\\"', { x: "]" }] }, { id: "b", text: "\\", none: null }, { id: "c", text: "é😀\n\t\u2028", more: {} }];
+  for (const said of [odd, [], { issues: odd }, { total: 3, note: "x", issues: odd, more: false }, { issues: [] }, { odd: { issues: 1 }, issues: odd }]) for (const how of [0, 2]) assert.deepEqual(await eachIn(`${how ? "warning: read [twice]\n[2026-12-31 WARN] the cache is old\n" : ""}${JSON.stringify(said, null, how)}`, (b) => b), Array.isArray(said) ? said : said.issues);
+  await assert.rejects(eachIn("the database is locked", (b) => b), /JSON/), await assert.rejects(eachIn('[{"id":"a"},{"id":', (b) => b)), await assert.rejects(eachIn('[]\n[{"id":"a"}]', (b) => b), /JSON/, "what may not be all of it is no empty list");
+  let turns = 0, on = true;
+  const tick = (): void => void setImmediate(() => { turns += 1; if (on) tick(); });
+  tick();
+  assert.equal((await eachIn(JSON.stringify(Array.from({ length: 60_000 }, (_, i) => ({ id: `n${i}`, text: "much to read ".repeat(20) }))), (b) => b.id)).at(-1), "n59999");
+  assert.ok((on = false) || turns > 1, "others get their turn meanwhile");
+});
+
+test("of those that are put off, br is asked what they are a part of, since its list does not say so", async () => {
+  const rows = [{ id: "bd-1", title: "A", status: "deferred" }, { id: "bd-2", title: "B", status: "open" }, { id: "bd-3", title: "C", status: "closed" }, { id: "bd-4", title: "D", status: "deferred", parent: "bd-8" }, { id: "bd-5", title: "E", status: "tombstone" }], asked: string[][] = [];
+  const read = async (fails = false) => (await beads("/", async (_c, args) => { if (args[0] === "list") return JSON.stringify(rows); asked.push([...args]); if (fails) throw new Error("the database is locked"); return JSON.stringify([{ id: "bd-1", parent: "bd-9" }]); }).everything!()).map((b) => [b.id, b.parent]);
+  assert.deepEqual(await read(), [["bd-1", "bd-9"], ["bd-2", null], ["bd-3", null], ["bd-4", "bd-8"]]);
+  assert.deepEqual(asked, [["show", "bd-1", "--json"]]);
+  assert.deepEqual((await read(true))[0], ["bd-1", null]);
 });
 
 test("in a swarm, the task the most others wait on counts them all once", () => {

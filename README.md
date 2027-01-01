@@ -65,8 +65,8 @@ The pictures here and in the guide show the real app on a made-up bakery site. I
 |---|---|
 | ![Five tasks joined by lines: two have landed, one is being built, and two wait for another task](docs/images/swarm-graph.png) | ![A drawing over a page: Cinnamon bun is circled, and an arrow points at it from the words "Put this one first"](docs/images/preview-draw.png) |
 | **Swarms**: what runs side by side, and what waits for what | **Draw on a preview**: circle it, point at it, write beside it |
-| ![Pictures of the finished menu page at computer and phone size](docs/images/task-screens.png) | ![Two changes being built, the room left for more, and the tokens used](docs/images/agents.png) |
-| **A task**: its pictures, change, checks and review | **Agents**: who is at work, on what, and what it costs |
+| ![Pictures of the finished menu page at computer and phone size](docs/images/task-screens.png) | ![Work in columns: up next, building, landing and live](docs/images/board.png) |
+| **A task**: its pictures, change, checks and review | **Work**: what is next, being built, landing and live |
 
 [Every page, and what it is for](docs/2-everyday-use.md#follow-along)
 
@@ -93,7 +93,7 @@ flowchart TD
 ## Before you use it on real code
 
 - **What passes your checks is pushed to your main branch.** Read [Your own project](docs/3-your-project.md#decide-what-must-pass) first.
-- **It starts an open GitHub issue only when you say so:** you build it, or put its epic under **What comes first**. [How that works](docs/2-everyday-use.md#work-from-github-issues).
+- **It starts an open GitHub issue only when you say so:** you build it, or put it, its epic or its part of your app up next. [How that works](docs/2-everyday-use.md#work-from-github-issues).
 - Agents run in a sandbox: the one of macOS, or bubblewrap on Linux and in WSL2. They cannot push or read the usual places for sign-ins, but **they can read the rest of your home folder**.
 - Your code goes to the companies whose models you use.
 - Anthropic has not said that a Claude plan may be used with a tool like this. [What its terms say](docs/6-safety-and-cost.md#paying-for-claude), and how to use an API key.

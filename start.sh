@@ -56,6 +56,28 @@ show() {
   fi
   { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && xdg-open "$1" >/dev/null 2>&1; } || echo "Open the link in $link in your browser. It holds your key, so it is not shown here."
 }
-# The page opens by itself once the service has written its link.
-( for _ in $(seq 1 60); do [ -s "$link" ] && { show "$(cat "$link")"; exit; }; sleep 0.5; done ) &
-exec node "$here/src/main.ts" "$settings" "${PORT:-7340}"
+# The shell reads a file as it goes, and a new version may take the place of this one while Hamlet runs. So the rest is read whole before it starts.
+start() {
+  # The page opens by itself once the service has written its link.
+  ( for _ in $(seq 1 60); do [ -s "$link" ] && { show "$(cat "$link")"; exit; }; sleep 0.5; done ) &
+  child='' off=''
+  # Control-C reaches Hamlet by itself. What is sent to this script alone is passed on, and then the end is waited for.
+  trap 'off=1' INT
+  trap 'off=1; kill -TERM "$child" 2>/dev/null || :' TERM
+  trap 'off=1; kill -HUP "$child" 2>/dev/null || :' HUP
+  while :; do
+    # With this Hamlet knows that it is started again.
+    HARNESS_AGAIN=1 node "$here/src/main.ts" "$settings" "${PORT:-7340}" &
+    child=$! code=0
+    # Told to stop before it was there.
+    [ -z "$off" ] || kill -TERM "$child" 2>/dev/null || :
+    wait "$child" || code=$?
+    while kill -0 "$child" 2>/dev/null; do code=0; wait "$child" || code=$?; done
+    # Hamlet ends with 75 when a new version of it was put in.
+    [ "$code" = 75 ] || exit "$code"
+    # Whoever stopped it meanwhile wants it to stay off.
+    [ -z "$off" ] || exit 0
+    echo "Hamlet starts again on its new version."
+  done
+}
+start

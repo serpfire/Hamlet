@@ -211,7 +211,9 @@ export function batchRun(store: Reader, batch: number): (Run & Readonly<{ of: nu
     return [...all, { ...base, kind: "find", what: "Taken back out", bad: true }];
   }, []);
   const good = over?.data.state === "done" && over.data.note !== "reverted", totals = totalsOf(spans);
-  return { from: first.at, ms: sum(totals), end: over ? (good ? "Live" : over.data.note === "reverted" ? "Taken back out" : "Stopped") : null, good, spans, totals,
+  // One whose own deploy did not go out is over as well, and is live with a later one (src/queue.ts).
+  const waits = (JSON.parse(store.one("select value from settings where key = 'deploy.waiting'")?.value ?? "[]") as number[]).includes(batch);
+  return { from: first.at, ms: sum(totals), end: over ? (good ? (waits ? "Landed, not live yet" : "Live") : over.data.note === "reverted" ? "Taken back out" : "Stopped") : null, good, spans, totals,
     of: riders.length, live: riders.filter((t) => landed.has(t)).length, changes: riders.map((task) => ({ task, title: title(task), back: !landed.has(task) && over !== undefined })) };
 }
 

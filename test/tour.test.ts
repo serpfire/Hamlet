@@ -7,7 +7,7 @@ import type { Looks } from "../src/look.ts";
 import { Previews } from "../src/preview.ts";
 import { since } from "../src/owners-words.ts";
 import { Store } from "../src/store.ts";
-import { answered, dismiss, settled, tourOf } from "../src/tour.ts";
+import { answered, dismiss, settled, show, tourOf } from "../src/tour.ts";
 import { chrome } from "./chrome.ts";
 
 const PAGE = `<!doctype html><html lang="en"><title>t</title><body style="margin:0;font:16px sans-serif"><h1>Orders</h1><div style="height:1500px"></div><button><span>Send or export</span></button><div style="height:900px"></div></body></html>`;
@@ -72,6 +72,29 @@ test("each question is asked beside the thing it is about, and only an answer th
   const forged = await fetch(`${base}/__harness/comments`, { method: "POST", headers: { "x-harness": "1", "sec-fetch-site": "same-origin" }, body: JSON.stringify({ path: "/b", selector: "h1", words: "", width: 9, height: 9, x: 1, y: 1, w: 0, h: 0, text: "no, wait", ownersOwn: "yes", asked: "May it go?" }) });
   const kept = JSON.parse(engine.store.one("select spot from comments order by id desc limit 1")!.spot);
   assert.deepEqual([forged.status, kept.text, kept.ownersOwn, kept.asked], [200, "no, wait", undefined, undefined]);
+});
+
+test("an answer that changes nothing is heard once, at work or with the next turn, and gives nobody a turn", async () => {
+  const engine = new Engine(new Store(":memory:", () => 0), RULES), { store } = engine, ask = "Is the amber mark right?", mail: string[] = [];
+  engine.createSwarm("s", "g", ["running", "waiting", "checking", "done"].map((key) => ({ key, title: key, brief: "b", deps: [], files: [key], checks: ["true"] })));
+  engine.onMail = (task) => void mail.push(task);
+  const looks = { missing: async () => [] } as unknown as Looks, effects = () => store.all("select key from effects order by key").map((e) => e.key);
+  for (const state of ["running", "waiting", "checking", "done"]) {
+    store.run("update tasks set state = ?, attempt = 1 where id = ?", state, `s/${state}`);
+    await show(engine, looks, `s/${state}`, "A page.", [{ path: "/p", on: "h1", ask, answers: ["Yes, keep it", "Use grey"] }]);
+    const before = effects();
+    answered(engine, `s/${state}`, 0, "Yes, keep it");
+    await Promise.resolve();
+    const told = store.all("select sender, kind, turn, body from messages where recipient = ?", `s/${state}`);
+    assert.deepEqual(told.map((m) => [m.sender, m.kind, m.turn]), [["harness", "note", null]], state);
+    assert.match(told[0].body, /nothing is to change for it\. Do not ask it again\.\nYou asked, about "h1" on \/p: Is the amber mark right\?\nThe owner's answer: Yes, keep it$/);
+    assert.deepEqual([effects(), store.one("select state from tasks where id = ?", `s/${state}`)!.state], [before, state], "it is given no turn");
+  }
+  assert.deepEqual(mail, ["s/running"]);
+  // One that asks for a change goes as a comment, and is not told a second time.
+  await show(engine, looks, "s/done", "A page.", [{ path: "/p", on: "h1", ask: "Is it big enough?" }]);
+  answered(engine, "s/done", 0, "Bigger", 7);
+  assert.equal(store.all("select 1 from messages where recipient = 's/done'").length, 1);
 });
 
 test("a question is always asked, also when the app drops a default from its address or another page is open", async (t) => {

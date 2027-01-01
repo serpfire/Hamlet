@@ -71,3 +71,34 @@ test("every card says what happened, gives choices that work with one to take fi
   store.set("queue.paused", "until the morning");
   assert.deepEqual(needs(engine, queue).map((c) => c.id).slice(0, 2), ["main", "held:s/approve"]);
 });
+
+test("a change held back for a reason is never advised to land, and it is the owner's to see only once it seems forgotten", () => {
+  let now = 1;
+  const HOUR = 3_600_000, store = new Store(":memory:", () => now), engine = new Engine(store, RULES), queue = new Queue(engine, { project } as unknown as Repo, {} as Checks);
+  const keys = ["lead", "mine", "passed", "pull", "session"];
+  engine.createSwarm("s", "g", keys.map((key) => ({ key, title: `Title of ${key}`, brief: "b", deps: [], files: [key], checks: ["true"] })));
+  for (const key of keys) {
+    store.run("insert into commits (task, base, sha, small, paths) values (?, 'b', 'c', 0, '[]')", `s/${key}`);
+    store.run("insert into cars (task, sha, state, note) values (?, 'c', 'queued', '')", `s/${key}`);
+  }
+  store.set("queue.paused", "until the morning");
+  for (const [key, by] of [["lead", "orchestrator"], ["mine", "owner"], ["passed", "relay:orchestrator"], ["pull", "orchestrator"], ["session", "session:1"]] as const) queue.hold(`s/${key}`, "only after 5:40 AM", by);
+  store.set("pull.s/pull", "12");
+  const cards = () => needs(engine, queue).filter((c) => c.id.startsWith("held:")), ids = () => cards().map((c) => c.id.slice(7)).sort();
+
+  assert.deepEqual(ids(), ["mine", "passed", "pull"]);
+  now += 11 * HOUR;
+  assert.deepEqual(ids(), ["mine", "passed", "pull"]);
+  now += 2 * HOUR;
+  assert.deepEqual(ids(), [...keys].sort());
+  const late = cards().find((c) => c.id === "held:s/lead")!;
+  assert.deepEqual([late.title, late.why], ["“Title of lead” has been held back for 13 hours.", "The reason the orchestrator gave: only after 5:40 AM"]);
+  assert.match(late.choices[0].say!, /s\/lead has been held back for 13 hours: “only after 5:40 AM”/);
+  for (const c of cards()) {
+    assert.ok(c.choices[0].recommended && c.choices[0].tool === undefined, `${c.id}: what it advises changes nothing by itself`);
+    assert.deepEqual(c.choices.slice(1).map((x) => [x.tool, x.recommended === true]), [["release_change", false], ["send_back", false], ["remove_change", false]], c.id);
+  }
+  // The orchestrator set itself a time for it, so it is not forgotten.
+  store.run("insert into wakes (task, at, why) values ('s/lead', ?, 'after the deploy')", now + HOUR);
+  assert.ok(!ids().includes("lead"));
+});

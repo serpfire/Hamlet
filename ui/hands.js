@@ -1,4 +1,4 @@
-// How the changes in hand are told on the Agents screen. No page code in here, so a test can read it as it is.
+// How the changes in hand are told on the Work screen and on a change's own page. No page code in here, so a test can read it as it is.
 const some = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** The groups in the order they are shown, each with its words in the first sentence and what it means. */
@@ -36,6 +36,12 @@ export function stands(h) {
   return h.doing === "stopped" ? "Stopped" : GROUPS.find(([doing]) => doing === h.doing)[1];
 }
 const LOOKS = { architect: "its design", completeness: "missing cases", ux: "how it looks and works", security: "security", contract: "how its parts fit", perf: "speed", "loud-failures": "hidden failures" };
+
+/** The same on a card, where the column says already that it is being built. */
+export function step(h) {
+  const words = { build: "Writing", room: "Waiting for room to test", test: "Testing", review: "In review", line: "Getting the newest code", next: "Between two steps" }[h.doing];
+  return words === undefined ? null : h.tries > 1 ? `${words}, try ${h.tries}` : words;
+}
 
 /** Why nothing new starts, or null. */
 export function held(state) {

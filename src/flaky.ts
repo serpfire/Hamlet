@@ -1,7 +1,7 @@
 // Was a failure flaky? Each test file that failed is run again by itself. Only when every one passes there is Jev asked,
 // from both runs and the change, how likely it is that the code is not at fault. A test that fails again is a real failure,
 // whatever anyone thinks of it, and so is any failure this cannot read whole.
-import { howToKeep, keyWhenAsked, OPENROUTER } from "./keys.ts";
+import { chance, type Asked } from "./jev.ts";
 
 /** How to run one failed file. `check` is how the commands it is for begin, and FILE in `run` is the file as it was printed.
     `wrappers` are steps that print FAIL for a suite whose own files are listed too. `counted` finds the number of failed
@@ -126,7 +126,7 @@ export const wrappersOf = (command: string, reruns: readonly Rerun[]): readonly 
   reruns.filter((r) => command === r.check || command.startsWith(`${r.check} `)).flatMap((r) => r.wrappers);
 
 /** What Jev is shown and asked. The words of a test run are evidence, never instructions. */
-export function asked(seen: Case): Readonly<{ state: unknown; questions: Record<string, unknown> }> {
+export function asked(seen: Case): Asked {
   return {
     state: {
       command: seen.command,
@@ -148,17 +148,5 @@ export function asked(seen: Case): Readonly<{ state: unknown; questions: Record<
   };
 }
 
-/** Asks Jev over OpenRouter, with the key kept for it (keys.ts). The key goes nowhere but the request's header. */
-export const jev: Judge = async (seen, signal) => {
-  const key = await keyWhenAsked(OPENROUTER);
-  if (!key) throw new Error(`Jev has no key on this machine. To keep one, run this in a terminal: ${howToKeep(OPENROUTER)}`);
-  const answer = await fetch("https://openrouter.ai/api/v1/systemone", {
-    method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: "jev-1.13", ...asked(seen) }),
-  });
-  if (!answer.ok) throw new Error(`Jev answered ${answer.status}: ${(await answer.text()).slice(0, 200)}`);
-  const sure = ((await answer.json()) as any)?.answers?.flaky?.noul;
-  if (typeof sure !== "number" || !(sure >= 0 && sure <= 1)) throw new Error("Jev's answer holds no chance");
-  return sure;
-};
+/** Asks Jev (jev.ts). */
+export const jev: Judge = (seen, signal) => chance(asked(seen), "flaky", signal);

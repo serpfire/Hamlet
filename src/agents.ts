@@ -13,6 +13,7 @@ const MARKS = {
   reviewer: ["focus", "code_rules", "how_to_search", "allowed_checks", "one_line_summary", "what_people_would_see", "written_by_hamlet", "asked_of_this_one"],
   "screen-reviewer": ["focus", "one_line_summary"],
   "plan-reader": ["most_problems", "how_to_search"],
+  "idea-finder": ["measures", "parts"],
   "code-rules": [],
 } as const;
 export type Agent = keyof typeof MARKS;
@@ -57,7 +58,7 @@ function kept(at: string, name: Agent, ours: boolean): string {
 }
 
 /** Every fault in the files, for the start to stop on. A file of a project under a name no agent has would else be passed over in silence. */
-export function agentProblems(project: Pick<Project, "agents">, own = OWN): string[] {
+export function agentProblems(project: Pick<Project, "agents"> & { told?: string }, own = project.told ?? OWN): string[] {
   const names = Object.keys(MARKS) as Agent[], known = [...names.map((n) => `${n}.md`), "README.md"];
   const files = names.flatMap((name) => [{ name, at: join(own, `${name}.md`), ours: true }, { name, at: join(project.agents, `${name}.md`), ours: false }]);
   const faults = files.flatMap(({ name, at, ours }) => {
@@ -74,7 +75,7 @@ export function agentProblems(project: Pick<Project, "agents">, own = OWN): stri
 
 /** What an agent is told: Hamlet's own text with its marks filled in, `more` that depends on the moment, then what the project adds. A mark that stands on a line of its own
     takes that line with it when there is nothing to say. What is filled in, and what a project adds, is never searched for marks. */
-export function instructions(name: Agent, project: Pick<Project, "agents">, values: Values = {}, more = "", own = OWN): string {
+export function instructions(name: Agent, project: Pick<Project, "agents"> & { told?: string }, values: Values = {}, more = "", own = project.told ?? OWN): string {
   const text = kept(join(own, `${name}.md`), name, true).split("\n").filter((l) => { const alone = /^\{\{([a-z_]+)\}\}$/.exec(l); return alone === null || values[alone[1]] !== ""; }).join("\n")
     .replace(MARK, (_, mark: string) => { if (values[mark] === undefined) throw new Error(`nothing was given for {{${mark}}} in ${name}.md`); return values[mark]; });
   const added = kept(join(project.agents, `${name}.md`), name, false);

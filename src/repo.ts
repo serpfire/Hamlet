@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { cleanEnv, guarded, run, type Ran } from "./exec.ts";
 import { Refused } from "./engine.ts";
@@ -10,7 +11,7 @@ import { isScript, isTest, showsTheSame } from "./unseen.ts";
 import type { Project } from "./project.ts";
 
 export class GitError extends Error {}
-export type Built = Readonly<{ base: string; head: string; landed: Readonly<Record<string, string>>; conflicts: readonly Readonly<{ task: string; files: readonly string[] }>[]; waits: readonly string[] }>;
+export type Built = Readonly<{ base: string; head: string; landed: Readonly<Record<string, string | null>>; conflicts: readonly Readonly<{ task: string; files: readonly string[] }>[]; waits: readonly string[] }>;
 /** `runs` marks a test file that the app may run. */
 export type FileDiff = Readonly<{ path: string; added: number; removed: number; patch: string; runs?: true }>;
 
@@ -36,10 +37,29 @@ const handfuls = (files: readonly string[]): string[][] => {
   return all;
 };
 
+/** The lines in which a function, class or type is defined, in the common languages: with its own word, as a name that is set, or as a part of a class. Git finds them by
+    the first list, and the second takes the name out. */
+const OWN = "(function|def|class|interface|type|enum|struct|trait|func|fun|fn)", BEFORE = "((export|default|declare|pub|public|private|protected|static|abstract|final|async|override|inline|get|set)[[:space:]]+)*";
+const DEFINES = [`^[[:space:]]*${BEFORE}${OWN}[[:space:]*]+[(A-Za-z_$]`, "^(export[[:space:]]+)?(const|let|var)[[:space:]]+[A-Za-z_$]", "^[[:space:]]+(const|let|var)[[:space:]]+[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*=[[:space:]]*(async[[:space:]]*)?([(].*=>|[(][^)]*$|function)",
+  `^[[:space:]]+${BEFORE}[A-Za-z_$][A-Za-z0-9_$]*[(][^)]*[)][^;=]*[{][[:space:]]*$`, "^[[:space:]]*create[[:space:]]+(or[[:space:]]+replace[[:space:]]+)?(function|procedure)[[:space:]]"];
+const DEFINED = [/^\s*(?:[a-z]+\s+)*?(?:function|def|class|interface|type(?=\s+[\w$]+\s*(?:[=<{]|struct\b|interface\b|$))|enum|struct|trait|func|fun|fn)[\s*]+(?:\([^)]*\)\s*)?([A-Za-z_$][\w$]*)/, /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/, /^\s*create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+(?:\w+\.)?["`[]?([A-Za-z_]\w*)/i, /^\s+(?:[a-z]+\s+)*?([A-Za-z_$][\w$]*)\((?![^)]*\bfunction\b)/];
+/** Where a sentence can look like a definition, or a copy of one stands. */
+const NO_CODE = ["md", "mdx", "markdown", "txt", "rst"].map((e) => `:(exclude,icase)*.${e}`);
+/** How long the definitions are looked for. Those who compare items wait for it. */
+const DEFINES_MS = 20_000, DEFINES_AGAIN_MS = 600_000;
+const NO_NAME = new Set(["if", "for", "while", "switch", "catch", "function", "return", "constructor", "with", "else"]);
+
 /** What git answers is used as data, where a cut list or diff reads as a whole one, so far more is kept than of a test's output. */
 const MOST_KEPT = 50_000_000;
 /** Begins the last line of a commit in which the harness wrote a batch's lists (lists.ts). */
 export const LISTS_MARK = "Harness-Lists";
+
+/** What Git says when it meets a worktree that is only half written down. */
+const HALF_MADE = /^fatal: .*\/worktrees\/.*\/commondir\b/m;
+/** For each repo, the last of those who wait to change Git's list of its worktrees. */
+const LISTING = new Map<string, Promise<unknown>>();
+/** What `drawn` gives for a task that has changed nothing anyone sees yet, so its screens are those of main. */
+export const UNTOUCHED = createHash("sha1").update("").digest("hex");
 
 export class Repo {
   readonly project: Project;
@@ -75,15 +95,19 @@ export class Repo {
     return { dir: join(all, name), common };
   }
 
-  private raw(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Ran> {
+  private async raw(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<Ran> {
     const id = { GIT_AUTHOR_NAME: "harness", GIT_AUTHOR_EMAIL: "harness@localhost", GIT_COMMITTER_NAME: "harness", GIT_COMMITTER_EMAIL: "harness@localhost", GIT_TERMINAL_PROMPT: "0" };
     const own = this.gitFolder(cwd), plain = ["-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
     const [program, given, env] = own === null ? ["git", [...plain, ...args], cleanEnv(id)] as const
       : [...guarded("git", [`--git-dir=${own.dir}`, `--work-tree=${cwd}`, ...plain, ...args], cwd, false, [own.common], ["config", "config.worktree", "hooks", "info/attributes"].map((f) => join(own.common, f))), cleanEnv({ ...id, GIT_COMMON_DIR: own.common })] as const;
-    return run(program, given, { cwd, env, keep: MOST_KEPT, ...(signal ? { signal } : {}) }).then((ran) => {
+    for (let wait = 20; ; wait *= 2) {
+      const ran = await run(program, given, { cwd, env, keep: MOST_KEPT, ...(signal ? { signal } : {}) });
       if (ran.out.length >= MOST_KEPT) throw new GitError(`git ${args[0]} answered more than this can hold, so none of it is used`);
-      return ran;
-    });
+      // Git looks through all worktrees before it makes or removes one, or fetches, and gives up at one that another Git is writing down or taking away just then.
+      // It has done nothing yet, so it is asked again, for up to about five seconds in all.
+      if (ran.code === 0 || wait > 2560 || signal?.aborted || !HALF_MADE.test(ran.out)) return ran;
+      await new Promise((r) => setTimeout(r, wait));
+    }
   }
 
   async git(cwd: string, ...args: string[]): Promise<string> {
@@ -143,9 +167,15 @@ export class Repo {
     return `refs/remotes/${this.project.remote}/${this.project.main}`;
   }
 
+  /** What main is at the remote now, asked without a fetch, or null when the remote does not answer. */
+  private async there(): Promise<string | null> {
+    const ran = await this.raw(this.project.repo, ["ls-remote", "--quiet", this.project.remote, `refs/heads/${this.project.main}`]);
+    return ran.code === 0 ? ran.stdout.split("\t")[0] : null;
+  }
+
   /** Whether the remote answers now. */
   async reachable(): Promise<boolean> {
-    return (await this.raw(this.project.repo, ["ls-remote", "--quiet", this.project.remote, `refs/heads/${this.project.main}`])).code === 0;
+    return (await this.there()) !== null;
   }
 
   async fetchMain(): Promise<string> {
@@ -195,6 +225,11 @@ export class Repo {
   tree(task: string): string {
     return join(this.trees, slug(task));
   }
+  /** Says of a task whether it has a worktree now, for whoever asks of very many. */
+  kept(): (task: string) => boolean {
+    const there = new Set(existsSync(this.trees) ? readdirSync(this.trees) : []);
+    return (task) => there.has(slug(task));
+  }
 
   /** Marks a worktree as being made until `work` ends. It may hold others of its kind, as redo() holds open(). */
   private async making<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -221,18 +256,34 @@ export class Repo {
     while (this.unmade(task)) await new Promise<void>((tell) => this.made.push(tell));
   }
 
-  /** Takes a worktree away, whatever is left of it. One whose making was cut off is still locked, or is a folder git does not
-      know, so each is said twice to git and what it leaves is taken away. */
-  private async clear(path: string): Promise<void> {
-    if (existsSync(path)) await this.raw(this.project.repo, ["worktree", "remove", "--force", "--force", path]);
-    rmSync(path, { recursive: true, force: true, maxRetries: 3 });
-    await this.git(this.project.repo, "worktree", "prune");
+  /** Runs `work` once no other Git of this service puts a worktree on Git's list or takes one off. Git guards neither: one that takes the
+      last off also takes away the folder where another is just writing. Only short work belongs here, so files are made and deleted outside. */
+  private listing<T>(work: () => Promise<T>): Promise<T> {
+    const { repo } = this.project, mine = (LISTING.get(repo) ?? Promise.resolve()).then(work);
+    LISTING.set(repo, mine.catch(() => {}));
+    return mine;
   }
 
-  /** A new worktree in place of whatever is there. */
-  private async fresh(path: string, at: string): Promise<void> {
-    await this.clear(path);
-    await this.git(this.project.repo, "worktree", "add", "--quiet", "--force", "--force", "--detach", path, at);
+  /** Takes a worktree away, whatever is left of it. One whose making was cut off is still locked, so that is said twice to Git, and one that
+      Git does not know is only a folder. */
+  private async clear(path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true, maxRetries: 3 });
+    const ran = await this.listing(() => this.raw(this.project.repo, ["worktree", "remove", "--force", "--force", path]));
+    if (ran.code !== 0 && !/is not a working tree/.test(ran.out)) throw new GitError(`git worktree remove (exit ${ran.code}): ${ran.out.trim().slice(-1500)}`);
+  }
+
+  /** A new worktree in place of whatever is there. A check on a second machine is a process of its own, which listing() does not hold
+      back, so what fails is done again from the start, twice at most. */
+  private async fresh(path: string, at: string, left = 2): Promise<void> {
+    try {
+      await this.clear(path);
+      await this.listing(() => this.git(this.project.repo, "worktree", "add", "--quiet", "--force", "--force", "--detach", "--no-checkout", path, at));
+      await this.git(this.project.repo, "-C", path, "reset", "--quiet", "--hard", "--no-recurse-submodules");
+    } catch (error) {
+      if (left === 0) throw error;
+      await new Promise((r) => setTimeout(r, 100 + Math.random() * 200));
+      return this.fresh(path, at, left - 1);
+    }
   }
 
   /** The task's worktree: current main plus the work it builds on that has not landed. An existing one is kept as it is. */
@@ -398,7 +449,7 @@ export class Repo {
     const base = await this.fetchMain();
     const path = this.batchTree(batch);
     await this.fresh(path, base);
-    const landed: Record<string, string> = {};
+    const landed: Record<string, string | null> = {};
     const conflicts: { task: string; files: string[] }[] = [];
     const waits: string[] = [];
     for (const car of cars) {
@@ -407,13 +458,27 @@ export class Repo {
         waits.push(car.task);
         continue;
       }
-      const picked = await this.pick(path, car.sha);
-      if (picked === true) landed[car.task] = await this.git(path, "rev-parse", "HEAD");
-      else conflicts.push({ task: car.task, files: picked });
+      const before = await this.git(path, "rev-parse", "HEAD"), picked = await this.pick(path, car.sha);
+      if (picked !== true) {
+        conflicts.push({ task: car.task, files: picked });
+        continue;
+      }
+      // One that adds nothing is on main already, and has no commit here, or one before it in this batch brought the same, and that commit is its own too.
+      const now = await this.git(path, "rev-parse", "HEAD"), own = now !== before ? now : await this.broughtBy([base, ...Object.values(landed).filter((c) => c !== null)], car.sha);
+      landed[car.task] = own === base ? null : own;
     }
     const head = await this.git(path, "rev-parse", "HEAD");
     await this.git(path, "update-ref", `refs/harness/batch/${batch}`, head);
     return { base, head, landed, conflicts, waits };
+  }
+
+  /** The first of these commits, each built on the one before it, that holds what this one changes. */
+  private async broughtBy(line: readonly string[], sha: string): Promise<string | null> {
+    for (const on of line) {
+      const put = await this.onto(on, sha);
+      if ("head" in put && (await this.treeOf(put.head)) === (await this.treeOf(on))) return on;
+    }
+    return null;
   }
 
   /** Gives the repo's own folder the files it lacks, and changes none that is there. A second machine's copy was made for its worktrees
@@ -510,6 +575,7 @@ export class Repo {
   /** Clears away the worktrees whose name begins so, which a run that was cut off left behind. Only for the start, when none is in use. */
   async sweep(prefix: string): Promise<void> {
     for (const name of readdirSync(this.trees).filter((n) => n.startsWith(prefix))) await this.clear(join(this.trees, name));
+    await this.listing(() => this.git(this.project.repo, "worktree", "prune"));
   }
 
   /** Saves a file of Hamlet's own as an agent's work is saved, in a worktree of its own, so that a computer that refuses it says so before an
@@ -536,20 +602,24 @@ export class Repo {
   }
 
   async drop(path: string): Promise<void> {
-    if (existsSync(path)) await this.git(this.project.repo, "worktree", "remove", "--force", path);
+    if (existsSync(path)) await this.clear(path);
   }
 
   /** Never forced. "moved" when someone else landed first; a push that already went through reads as pushed. `wanted` is asked at the
       last moment, once it is known that this has not gone through before. */
   async push(head: string, wanted: () => boolean = () => true): Promise<"pushed" | "moved" | "unwanted"> {
     const { repo, remote, main } = this.project;
-    const now = await this.fetchMain();
+    // A fetch can fail where the remote still answers, as on a lock. When main there is this very commit, that says enough.
+    const look = (): Promise<string> => this.fetchMain().catch(async (error) => { if ((await this.there()) === head) return head; throw error; });
+    const now = await look();
     if ((await this.raw(repo, ["merge-base", "--is-ancestor", head, now])).code === 0) return "pushed";
     if ((await this.raw(repo, ["merge-base", "--is-ancestor", now, head])).code !== 0) return "moved";
     if (!wanted()) return "unwanted";
     const ran = await this.raw(repo, ["push", "--quiet", remote, `${head}:refs/heads/${main}`]);
     if (ran.code === 0) return "pushed";
-    if ((await this.fetchMain()) !== now) return "moved";
+    // The remote may have taken it and only the answer was lost. Then it is ours that moved main.
+    const after = await look();
+    if (after !== now) return (await this.raw(repo, ["merge-base", "--is-ancestor", head, after])).code === 0 ? "pushed" : "moved";
     throw new GitError(`the push was refused: ${ran.out.trim().slice(-1500)}`);
   }
 
@@ -580,8 +650,10 @@ export class Repo {
     throw new GitError("main kept moving while a change was taken out");
   }
 
-  /** Takes commits of a landed batch back out of main, all of them or only some. Its trailer lets a restart see that it already did. */
-  async revert(batch: number, base: string, head: string, why: string, only?: readonly string[], more: (path: string) => Promise<unknown> = async () => {}): Promise<string> {
+  /** Takes commits of a landed batch back out of main, all of them or only some, and before them those of later batches `on` top. Its trailer lets a restart see that it already did. */
+  async revert(batch: number, base: string, head: string, why: string, only?: readonly string[], more: (path: string) => Promise<unknown> = async () => {}, on: Readonly<{ commits: readonly string[]; notes: readonly string[] }> = { commits: [], notes: [] }): Promise<string> {
+    // Nothing of it is left on main.
+    if (only?.length === 0) return this.fetchMain();
     const trailer = `Harness-Revert: batch ${batch} ${head}${only ? ` ${only.map((c) => c.slice(0, 12)).join(" ")}` : " whole"}`;
     for (let tries = 0; tries < 5; tries += 1) {
       const now = await this.fetchMain();
@@ -591,12 +663,12 @@ export class Repo {
       // Part of the batch may have come out before. Taking that out again would put it back or conflict.
       const parts = lines(await this.git(this.project.repo, "log", "--format=%B", "--fixed-strings", `--grep=Harness-Revert: batch ${batch} ${head} `, `${head}..${now}`));
       const gone = parts.filter((l) => l.startsWith(`Harness-Revert: batch ${batch} ${head} `)).flatMap((l) => l.split(" ").slice(4));
-      const left = only ? [...only].reverse() : lines(await this.git(this.project.repo, "rev-list", "--invert-grep", `--grep=^${LISTS_MARK}: `, `${base}..${head}`)).filter((c) => !gone.includes(c.slice(0, 12)));
+      const left = (only ? [...only].reverse() : lines(await this.git(this.project.repo, "rev-list", "--invert-grep", `--grep=^${LISTS_MARK}: `, `${base}..${head}`))).filter((c) => !gone.includes(c.slice(0, 12)));
       if (left.length === 0) return now;
       const path = await this.at(`revert-${batch}`, now);
-      await this.git(path, "revert", "--no-commit", ...left);
+      await this.git(path, "revert", "--no-commit", ...on.commits, ...left);
       await more(path);
-      await this.git(path, "commit", "--quiet", "-m", `Revert ${only ? "part of " : ""}batch ${batch}\n\n${why}\n\n${trailer}`);
+      await this.git(path, "commit", "--quiet", "-m", `Revert ${only ? "part of " : ""}batch ${batch}\n\n${why}\n\n${[trailer, ...on.notes].join("\n")}`);
       const sha = await this.git(path, "rev-parse", "HEAD");
       const pushed = await this.push(sha);
       await this.drop(path);
@@ -726,6 +798,32 @@ export class Repo {
 
   listMain(): Promise<string[]> {
     return this.list(this.upstream);
+  }
+
+  private defined: { sha: string; names: Promise<ReadonlyMap<string, string>>; again?: number } | null = null;
+  /** The one file on main that each function, class or type is defined in, in whatever language it is written. One that several files define says nothing, but
+      what is there for tests only does not count beside the real one. The same map is given while nothing in it has changed. When main cannot be read, the last one
+      counts, and it is tried again after a while. */
+  async definesMain(): Promise<ReadonlyMap<string, string>> {
+    const sha = await this.upstreamNow();
+    if (this.defined?.sha === sha && !(this.defined.again! <= Date.now())) return this.defined.names;
+    const before = this.defined?.names, mine: NonNullable<Repo["defined"]> = { sha, names: null as never }, names = this.definedIn(sha).catch((error: Error) => (console.error("the functions on main could not be looked up:", error.message), (mine.again = Date.now() + DEFINES_AGAIN_MS), null))
+      .then(async (now) => { const was = (await before) ?? new Map<string, string>(); return now === null || (was.size === now.size && [...now].every(([n, f]) => was.get(n) === f)) ? was : now; });
+    return (this.defined = Object.assign(mine, { names })).names;
+  }
+
+  private async definedIn(sha: string): Promise<ReadonlyMap<string, string>> {
+    // In brackets, since git searches the rest of a file again for each pattern of a plain list. And what the owner set for their own searches does not count here.
+    const ran = await this.raw(this.project.repo, ["grep", "--no-line-number", "--no-column", "--no-color", "-I", "-i", "-E", "-z", "(", ...DEFINES.flatMap((d) => ["-e", d]), ")", sha, "--", ".", ...NO_CODE], AbortSignal.timeout(DEFINES_MS));
+    if (ran.stopped) throw new GitError(`git grep took over ${DEFINES_MS / 1000} seconds`);
+    if (ran.code !== 0 && ran.code !== 1) throw new GitError(`git grep: ${ran.out.trim().slice(-500)}`);
+    const found = new Map<string, Set<string>>(), names = new Map<string, string>();
+    for (const l of lines(ran.stdout)) {
+      const [at, text = ""] = l.split("\0"), name = DEFINED.map((d) => d.exec(text)?.[1]).find(Boolean);
+      if (name && !NO_NAME.has(name)) (found.get(name) ?? found.set(name, new Set()).get(name)!).add(at.slice(sha.length + 1));
+    }
+    for (const [name, all] of found) { const real = [...all].filter((f) => !isTest(f) && !/(?:^|\/)(?:tests?|spec|fixtures|mocks?)\//.test(f)), files = real.length > 0 ? real : [...all]; if (files.length === 1) names.set(name, files[0]); }
+    return names;
   }
 
   /** The first line of each file on main that holds these exact words, in any case. */

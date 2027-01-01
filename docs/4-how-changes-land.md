@@ -20,21 +20,23 @@ The queue takes the finished changes as one **batch**, puts them on top of the n
 
 If one breaks the rest, Hamlet finds out which and sends only that one back. The others are tested again and land.
 
-![The Land queue page with the batches that landed](images/queue.png)
+**Time**, on **Work**, says when each change goes live:
+
+![The Time view: what goes live today, what comes after that, and what has no time yet](images/time.png)
 
 <details>
-<summary>The buttons on this page</summary>
+<summary>The buttons for it</summary>
 
-The buttons for one change are under **More** beside it.
+Open a change to find its buttons. Some are under **More**. **Pause landing** and **Freeze deploys** are under **Pause** on **Time**, and **Roll back** is on the batch.
 
 | Button | What it does |
 |---|---|
 | **Hold** | Keeps one change back until you press **Release** |
 | **Send back** | Returns it to its agent, with your words |
-| **Remove** | Takes it out of the queue. Its work is kept |
+| **Remove from the line** | Takes it out of the queue. Its work is kept |
 | **Try as it is** | Puts a returned change in line again, for when something else was at fault |
 | **Open as a pull request** | Puts it on GitHub in place of landing it. Merging it there lands it |
-| **Pause the queue** | Nothing lands until you press **Resume the queue** |
+| **Pause landing** | Nothing lands until you press **Resume landing** |
 | **Freeze deploys** | Changes land, and none goes live until you unfreeze |
 | **Roll back** | Takes a landed batch out of main |
 

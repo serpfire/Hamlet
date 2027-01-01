@@ -23,7 +23,7 @@ Agents run code on your computer. This page says what holds them, what does not,
 | Reach the internet from a command | No, unless you list the site in `internet` |
 | Look things up in a [connector](11-connectors.md) of your Claude account, such as Linear | Only the orchestrator, only to read, and only in those you switch on under **Connections** on **Settings** |
 | Run while you sleep | Yes, until the work is done or your plan runs out |
-| Start a GitHub issue you did not pick | No, unless you put its epic under [**What comes first**](2-everyday-use.md#work-from-github-issues). It then starts what that epic waits for too |
+| Start a GitHub issue you did not pick | No, unless you put it, its epic or its part of the app into [**Up next**](2-everyday-use.md#the-board) on **Work**. It then starts what that waits for too, and issues about that part that you open later |
 
 <details>
 <summary>What the sandbox is on each system</summary>
@@ -72,8 +72,9 @@ The same goes for what a connector gives back: others may have written it, and t
 | OpenAI | The same | Only if you use Codex |
 | GitHub | Your pushes, and what Hamlet says on issues | If your project is there |
 | GitHub | A request for Hamlet's public list of changes, once a day, and each hour after one that fails. Nothing about you or your work is in it | Unless you turn off **Tell me about new versions** on **Settings**, under **More** |
+| jsDelivr and Hugging Face | A request for the small model that tells what an issue means, once. Nothing about you or your work is in it | When Hamlet first compares your issues |
 | The services you connected to Claude | What the orchestrator looks up there, through your Claude account | Only those you switch on under **Connections** on **Settings** |
-| OpenRouter | The output of failed tests, and what the change touched | Only if you [keep a key](#paying-for-claude) named `hamlet-openrouter-api-key` |
+| OpenRouter | The output of failed tests, and what the change touched. The title and text of two issues that come close in words or in meaning, and the comments under them when you combine the two or look at them under **Compare**, where the next two groups are read ahead | Only if you [keep a key](#paying-for-claude) named `hamlet-openrouter-api-key` |
 
 Nothing goes to the makers of Hamlet. There is no account and no tracking. The list of changes is on GitHub and not on a site of ours, so nobody here sees who reads it.
 

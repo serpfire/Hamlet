@@ -297,12 +297,13 @@ test("a disputed finding is judged by a reviewer who did not raise it, a proven 
   const dispute = (ok: boolean) => {
     const asked: string[] = [], told: string[] = [];
     const second = (turn: number, prompt: string): object => (told.push(prompt), /Another reviewer raised/.test(prompt) ? (asked.push(prompt), { ok, why: "read a.js" }) : { findings: [] });
-    return go(t, async (turn, prompt, tool) => (turn === 1 ? told.push(prompt) : turn === 2 && assert.match(await tool("answer_finding", { id: 1, evidence: "the proof reads the wrong file" }), /Kept/), `bug ${turn}`),
+    return go(t, async (turn, prompt, tool, _, engine) => (turn === 1 ? (told.push(prompt), engine.store.run("insert into decisions (id, task, question, options, recommended, one_way, message, answer, by) values ('s/a?1', 's/a', 'When is a row old?', '[]', '', 0, 0, 'After 30 days', 'owner')")) : turn === 2 && assert.match(await tool("answer_finding", { id: 1, evidence: "the proof reads the wrong file" }), /Kept/), `bug ${turn}`),
       { first: (turn) => (turn === 1 ? { findings: [raised("adds twice", { proof })] } : { settled: [{ id: 1, settled: false, why: "no" }], findings: [] }), other: second, judge: second }).then((r) => ({ ...r, asked, told }));
   };
   const wrong = await dispute(true), right = await dispute(false);
   assert.deepEqual([wrong.state, wrong.findings, wrong.asked.length], ["done", ["adds twice: answered"], 1]);
   assert.match(wrong.asked[0], /the proof reads the wrong file[\s\S]*Its proof was run again just now, and it fails/);
+  assert.match(wrong.asked[0], /- When is a row old\? [Tt]he owner chose: After 30 days/, "what was settled is told to the one who judges");
   assert.match(wrong.asked[0], /Work that breaks one of these rules for code is a real defect too, but[^\n]*:\n- Write nothing twice\./);
   assert.deepEqual([right.state, right.findings], ["failed", ["adds twice: proven"]]);
   assert.ok(wrong.told.includes(wrong.asked[0]) && wrong.told.every((p) => p.split(HOW_TO_SEARCH).length === 2), "builder, reviewer and second reader each hear once how to search");
@@ -319,6 +320,12 @@ test("a proof in which no test runs is none, whatever it ended with", async (t) 
 test("a shadow reviewer's findings are kept and never block, and the builder never sees them", async (t) => {
   const r = await go(t, () => "bug", { panel: () => ({ findings: [] }), small: () => ({ findings: [raised("adds twice", { proof })] }) }, [{ name: "panel" }, { name: "small", shadow: true }]);
   assert.deepEqual([r.state, r.turns.get("builder"), r.findings], ["done", 1, ["adds twice: proven (shadow)"]]);
+});
+
+test("a review writes down what it ran on, but not where a small change was read with less effort", async (t) => {
+  const none = () => ({ findings: [] }), r = await go(t, () => "ok", { plain: none, brief: none }, [{ name: "plain", model: "opus" }, { name: "brief", smallEffort: "low" }]);
+  const said = Object.fromEntries(r.engine.store.all("select data from events where type = 'worker.review'").map((e) => JSON.parse(e.data)).map((d) => [d.reviewer, d.setup]));
+  assert.deepEqual(said, { plain: { provider: "claude", model: "opus", effort: "usual", version: null }, brief: undefined });
 });
 
 test("an unreadable review is run again and never counts as a pass", async (t) => {

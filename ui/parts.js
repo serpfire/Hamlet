@@ -17,6 +17,8 @@ export const ago = (ms) => {
 export const clock = (ms) => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 export const short = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n ?? 0));
 export const when = (text) => (/^\d{4}-\d\d-\d\dT/.test(text) ? new Date(text).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : text);
+/** Words of the service for a page: a time in them is told in the reader's own. */
+export const timed = (text) => text.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, when);
 export const long = (ms) => (ms < 1000 ? "under 1 s" : ms < 90_000 ? `${Math.round(ms / 1000)} s` : ms < 5_400_000 ? `${(ms / 60_000).toFixed(ms < 600_000 ? 1 : 0)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
 
 const FIVE = 300_000;
@@ -31,8 +33,30 @@ export const between = (early, late) => {
   return by === null ? `after ${from}` : `between ${from} and ${by}`;
 };
 
+/** The same in the fewest words, for a card: only by when. Null when there is no time to tell. */
+export const by = (early, late) => (early === null ? null : late === null ? `after ${later(Math.floor(early / FIVE) * FIVE)}` : `by ${later(Math.ceil(late / FIVE) * FIVE)}`);
+
 export async function ask(path, body) {
-  const reply = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Harness": "1" }, body: JSON.stringify(body) });
+  return answer(await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Harness": "1" }, body: JSON.stringify(body) }));
+}
+/** The same for a question that much else waits for. It is given up when nothing at all came for so long, and not when a long answer is on its way over a slow line. */
+export async function askFor(path, quiet) {
+  const stop = new AbortController(), parts = [];
+  let timer = 0, late = false;
+  const wait = () => (clearTimeout(timer), (timer = setTimeout(() => ((late = true), stop.abort()), quiet)));
+  try {
+    wait();
+    const reply = await fetch(path, { signal: stop.signal }), from = reply.body.getReader();
+    for (let part = await from.read(); !part.done; part = await from.read()) parts.push(part.value), wait();
+    return await answer(new Response(new Blob(parts), { status: reply.status }));
+  } catch (error) {
+    // Browsers name this fault each in their own way.
+    throw late ? new DOMException("Hamlet does not answer", "TimeoutError") : error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function answer(reply) {
   const value = await reply.json();
   if (!reply.ok) throw new Error(value.error ?? `the harness answered ${reply.status}`);
   return value;
@@ -149,6 +173,8 @@ export const SessionRow = {
 };
 
 const PROVIDER = { claude: "Claude", codex: "Codex" };
+/** A note that says a sign-in has ended. Today says so in its own words, and the note stands in full under Logins. */
+export const ENDED = /(sign|log) in again|revoked/i;
 const TIER = { max_20x: "Max 20x", max_5x: "Max 5x", max: "Max", pro: "Pro" };
 export const planName = (p) => p.email ?? (p.key ? `${PROVIDER[p.provider]}, by API key` : PROVIDER[p.provider]);
 /** Every sign-in, by provider. */
@@ -162,7 +188,7 @@ export const PlanRow = {
   setup(props) {
     const left = (l) => Math.min(100, Math.max(0, Math.round(100 - l.used)));
     const ends = computed(() => (props.p.until && new Date(props.p.until) - Date.now() < 7 * 86400000 ? when(props.p.until) : null));
-    return { left, ends, when, planName, window_, PROVIDER, TIER };
+    return { left, ends, when, planName, window_, ENDED, PROVIDER, TIER };
   },
   template: `<li class="plan"><div class="who"><p><strong>{{ planName(p) }}</strong><span v-if="p.email && p.tier" class="mute"> {{ PROVIDER[p.provider] }} {{ TIER[p.tier] ?? p.tier }}</span> <span v-if="p.active" class="using">In use</span></p>
       <Act v-if="p.active" label="Stop" tool="stop_plan" :args="{ provider: p.provider }" /><Act v-else label="Start" tool="use_plan" :args="{ provider: p.provider, name: p.name }" /></div>
@@ -170,7 +196,7 @@ export const PlanRow = {
       <p v-if="p.levels[0]?.resets" class="mute">Resets {{ when(p.levels[0].resets) }}</p>
       <template v-if="p.signedIn === false"><p class="warn">{{ p.key ? "No key is kept." : "Nobody is signed in." }} Run this in a terminal, read the levels again, then press Start:</p><p><code>{{ p.signIn }}</code></p></template>
       <p v-else-if="ends" class="warn">Its sign-in ends {{ ends }}. To renew it, run <code>{{ p.signIn }}</code> in a terminal.</p>
-      <p v-if="p.note" class="mute">{{ p.note.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}</p></li>`,
+      <p v-if="p.note && !(brief && p.active && ENDED.test(p.note))" class="mute">{{ p.note.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}</p></li>`,
 };
 
 export const Plans = {

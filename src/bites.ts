@@ -29,7 +29,7 @@ export const ofTests = (path: string): boolean => /(?:^|\/)(?:tests?|__tests__|(
 /** Another kind of test, which has no command here: a script such as x.test.sh, or one that stands right in a folder of tests. */
 const OTHER = /\.(?:test|spec)\.\w+$|(?:^|\/)(?:tests?|__tests__)\/[^/]+\.(?:[cm]?[jt]s|sh|py)$/;
 /** A test that only ran out of time says as much about a busy machine as about the code. */
-const LATE = /\btimed out (?:in|after) \d+ ?ms/gi;
+export const LATE = /\btimed out (?:in|after) \d+ ?ms/gi;
 
 /** The folder an attempt's tests run in without its change. The dot keeps it apart from the folder of any task. */
 export const BARE = "bare.";
@@ -55,7 +55,7 @@ export class Bites {
   /** What to tell the builder when its new tests prove nothing, or null when the work goes on. */
   async objection(work: Work, signal: AbortSignal): Promise<string | null> {
     const { store } = this.engine;
-    if (!ruleOn(this.project, store, "bites")) return null;
+    if (!ruleOn(this.project, store, "bites", work.task)) return null;
     const note = (data: object): void => store.event("bites.ended", work.task, { attempt: work.attempt, ...data });
     const began = store.now();
     // The task's own checks have passed by now, so none of this takes of their time. It has a limit of its own.

@@ -29,7 +29,8 @@ test("a change is set beside as many tasks before it, and not before a hundred h
   round(99, 10);
   assert.deepEqual(page().changes[0].result, { state: "early", tasks: 99 });
   progress.record({ title: "Another" }), round(1, 0);
-  const result = { state: "better", before: 60, after: 10, what: "failed checks", unit: "in 100 tasks", tasks: 100, others: 1 };
+  const guards = [["Failed tries", "in 100 tasks"], ["Changes sent back", "in 100 tasks"], ["Builder time", "a task"]].map(([name, unit]) => ({ name, before: 0, after: 0, unit, worse: false }));
+  const result = { state: "better", before: 60, after: 10, what: "failed checks", unit: "in 100 tasks", tasks: 100, others: 1, guards, bugs: "unknown" };
   assert.deepEqual(page().changes[1].result, result);
   round(100, 100);
   assert.deepEqual(page().changes[1].result, result, "what comes later does not change it");
@@ -49,6 +50,100 @@ test("a change with too few tasks before it for a second look gets its answer at
   round(150, 40), pass(MIN), progress.record({ title: "a", measure: "red-checks" }), round(100, 1);
   const { state, tasks } = page().changes[0].result;
   assert.deepEqual([state, tasks], ["flat", 100]);
+});
+
+test("a change that lowers its number and makes something else worse is not called better", () => {
+  const { store, progress, round, page, pass } = fresh();
+  const failing = (tasks: number, failed: number): void => { for (let i = 0; i < tasks; i += 1) { if (i < failed) store.event("attempt.failed", `s/t${i}#1`, { why: "x" }); round(1, 0); } };
+  round(100, 60), pass(MIN), progress.record({ title: "Give up sooner", measure: "red-checks", promise: 50 }), failing(100, 70);
+  const { state, guards, promised, least } = page().changes[0].result;
+  assert.deepEqual([state, promised, least], ["mixed", 50, undefined]);
+  assert.deepEqual(guards.filter((g: any) => g.worse), [{ name: "Failed tries", before: 0, after: 70, unit: "in 100 tasks", worse: true }]);
+});
+
+/** A change that lowered a number from 3 a task to none, a hundred tasks before it and a hundred after, and what is said of it once an audit counted the bugs that these tasks brought. */
+function watched(measure: string, type: string, data: object, before = 3, after = 0) {
+  const { store, learning, progress, page, pass, at } = fresh(), HOUR = 60 * MIN;
+  const tasks = (from: number, n: number): void => { for (let i = 0; i < 100; i += 1) { pass(MIN); for (let k = 0; k < n; k += 1) store.event(type, `s/t${from + i}`, data); store.event("task.done", `s/t${from + i}`); } };
+  tasks(0, before), pass(MIN), progress.record({ title: "a", measure }), tasks(100, after);
+  const state = (hours: number, bugs: readonly string[], from = 0, by = progress): unknown[] => {
+    by.escaped = () => ({ from, to: 201 * MIN + hours * HOUR, bugs });
+    const { result } = (by.page() as any).changes[0];
+    return [result.state, result.bugs, result.guards.find((g: any) => /Bugs/.test(g.name))?.worse];
+  };
+  return { store, progress, page, pass, at, state, HOUR, again: () => new Progress(store, learning) };
+}
+const FOUND = ["review-problems", "finding.raised", { state: "proven" }] as const, MANY = Array.from({ length: 20 }, (_, i) => `s/t${100 + i}`);
+
+test("a review that finds less is only called better once no more bugs got past it", () => {
+  const { page, state } = watched(...FOUND);
+  assert.deepEqual([page().changes[0].result.state, page().changes[0].result.bugs], ["fewer", "unknown"], "no audit can say");
+  assert.deepEqual(state(71, []), ["fewer", "later", undefined], "the last tasks are still watched, and a mend can be on its way");
+  assert.deepEqual(state(73, [], 5 * MIN), ["fewer", "unknown", undefined], "the audit does not go back to the tasks before");
+  assert.deepEqual(state(73, ["s/t3", "s/t150"]), ["better", undefined, false], "as many as before");
+  assert.equal(page().systems.find((s: any) => s.key === "reviewing").state, "fewer", "the system says no more than that either");
+  assert.deepEqual(watched(...FOUND).state(73, ["s/t3", "s/t150", "s/t150"]), ["mixed", undefined, true], "one more than before");
+  assert.equal(watched(...FOUND, 0, 3).page().changes[0].result.state, "more", "finding more is no worse");
+});
+
+test("bugs that got past review are a cost of any other change, and what they said stays once an audit no longer reaches back", () => {
+  const { state, again } = watched("red-checks", "checks.ended", { ok: false });
+  assert.deepEqual(state(71, MANY), ["better", "later", undefined]);
+  assert.deepEqual(state(73, MANY), ["mixed", undefined, true]);
+  for (const by of [undefined, again()]) assert.deepEqual(state(1000, [], 1000 * MIN, by), ["mixed", undefined, true], "also after a restart");
+});
+
+test("bugs are waited for from when the last task went live, and not for one that was taken out of the line", () => {
+  const { store, state, pass, HOUR, again } = watched(...FOUND), car = (task: string, is: string, was = "done"): void => void (store.run("insert or ignore into swarms (id, goal, state) values ('s', 'g', 'running')"), store.run("insert into tasks (id, swarm, key, title, brief, files, checks, kind, state) values (?, 's', ?, 't', 'b', '[]', '[]', 'code', ?)", task, task, was), store.run("insert into cars (task, sha, state) values (?, 'x', ?)", task, is));
+  car("s/t150", "held"), car("s/t151", "removed"), car("s/t152", "ejected", "dropped"), car("s/t99", "queued");
+  assert.deepEqual(state(500, []), ["fewer", "later", undefined], "one waits for an answer");
+  // One that is on main and not live yet counts from then, and one from before the change is waited for as well.
+  pass(400 * HOUR), store.event("car.live", "s/t150"), store.run("update cars set state = 'landed'");
+  pass(100 * HOUR), store.event("car.landed", "s/t99");
+  assert.deepEqual(state(571, []), ["fewer", "later", undefined]);
+  // Where nothing can be written the page still answers, and it is written down once it can be.
+  const kept = (): number => store.one("select count(*) n from events where type = 'change.watched'")!.n, says = console.error;
+  store.run("pragma query_only = on"), console.error = () => {};
+  try { assert.deepEqual(state(573, []), ["better", undefined, false]); } finally { store.run("pragma query_only = off"), console.error = says; }
+  assert.equal(kept(), 0);
+  assert.deepEqual([state(573, []), kept(), state(5000, [], 5000 * MIN, again())], [["better", undefined, false], 1, ["better", undefined, false]]);
+});
+
+test("a change that is written down again with another time counts the bugs anew", () => {
+  const { progress, store, state } = watched("red-checks", "checks.ended", { ok: false }), at = (task: number): string => new Date((task + 0.5) * MIN).toISOString();
+  store.run("insert into improvements (id, title, why, at, state) values (1, 'a', 'b', 0, 'accepted')"), store.run("update changes set improvement = 1");
+  assert.deepEqual(state(73, MANY), ["mixed", undefined, true]);
+  // Twenty of the hundred tasks after it are now before it, and they are the ones with the bugs.
+  for (let i = 0; i < 20; i += 1) store.event("task.done", `s/u${i}`);
+  progress.record({ title: "a", measure: "red-checks", improvement: 1, live: at(120) });
+  assert.equal(state(73, MANY)[2], false);
+});
+
+test("a change that cannot be told says how much it would have taken", () => {
+  const { progress, round, page, pass } = fresh();
+  for (let i = 0; i < 20; i += 1) round(10, 3);
+  pass(MIN), progress.record({ title: "a", measure: "red-checks", promise: 10 });
+  for (let i = 0; i < 20; i += 1) round(10, 3);
+  const { state, least, promised } = page().changes[0].result;
+  assert.deepEqual([state, promised], ["flat", 10]);
+  assert.ok(least > 30 && least < 90, `${least}`);
+});
+
+test("a promise is a whole percentage of a measure", () => {
+  const { progress } = fresh();
+  for (const promise of [0, 101, 2.5]) assert.throws(() => progress.record({ title: "a", measure: "red-checks", promise }), /promise is/);
+  assert.throws(() => progress.record({ title: "a", promise: 5 }), /needs the measure/);
+});
+
+test("a switch of the builders' model shows as a change of its own, counts beside others, and cannot be taken back here", () => {
+  const { store, progress, round, page, pass } = fresh();
+  const turn = (model: string): void => store.event("worker.turn", "s/t#1", { setup: { provider: "claude", model, effort: "high", version: "2.1.0" } });
+  turn("opus-1"), round(100, 5), pass(MIN), progress.record({ title: "Stop sooner", measure: "red-checks" }), round(10, 0);
+  for (let i = 0; i < 3; i += 1) turn("opus-2");
+  round(90, 5);
+  const [found, change] = page().changes;
+  assert.deepEqual([found.title, found.found, found.system, change.found, change.result.others], ["Builders on Claude: opus-2, before opus-1", true, "building", false, 1]);
+  assert.throws(() => progress.undo(found.id, "worse"), /where it was made/);
 });
 
 test("a change with too little before it, or with no measure, says that it is not measured", () => {

@@ -127,9 +127,12 @@ test("the helper runs on its own model in a fresh session, knows what was tried,
     assert.ok(calls.every((c) => /I changed the date[\s\S]*the date is still wrong/.test(c.prompt)));
     assert.equal(engine.limited().size, 0, "the builders go on");
     assert.deepEqual(store.all("select json_extract(data, '$.ran') r, json_extract(data, '$.fresh') f from events where type = 'worker.turn' order by seq desc limit 1").map((r) => [r.r, r.f]), [["claude-opus-9", 4]]);
+    const setup = (): unknown => JSON.parse(store.one("select data from events where type = 'worker.turn' order by seq desc limit 1")!.data).setup;
+    assert.equal(setup(), undefined, "what a helper runs on says nothing of the builders");
     // A builder is as it was.
     await ports.turn(input("s/a#1"), new AbortController().signal);
     assert.deepEqual([calls[2].model, calls[2].effort, /take over/.test(calls[2].prompt)], ["builder", undefined, false]);
+    assert.deepEqual(setup(), { provider: "claude", model: "claude-opus-9", effort: "usual", version: null });
   }
 });
 

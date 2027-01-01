@@ -10,7 +10,7 @@ const read = (name: string): string => readFileSync(join(import.meta.dirname, ".
 const PAIRS: readonly (readonly [number, readonly string[], readonly string[]])[] = [
   [4.5, ["ink", "bright", "mute"], ["bg", "deep", "panel", "chat", "raise", "hover", "mine"]],
   [4.5, ["accent", "warn", "good", "bad"], ["bg", "deep", "panel", "chat", "raise", "hover", "press"]],
-  [4.5, ["bright"], ["press", "select", "built"]],
+  [4.5, ["bright"], ["press", "select", "built", "going", "stuck"]],
   [4.5, ["ink"], ["add", "del"]],
   [4.5, ["on-accent"], ["accent", "accent-press", "warn", "good"]],
   [4.5, ["on-bad"], ["bad", "bad-press"]],

@@ -11,26 +11,27 @@ import type { Engine, ReviewResult } from "./engine.ts";
 import { pathsOverlap } from "./plan.ts";
 import { SAME } from "./marks.ts";
 import { ofTests } from "./bites.ts";
-import { asked, TRIED_RULE, triedWords } from "./hard.ts";
-import { CASES, ruleOn, SCOPE } from "./planning.ts";
+import { beforeChange, type Before, type Failed, PASSED, toldBefore } from "./proof-before.ts";
+import { asked, TRIED_RULE } from "./hard.ts";
+import { leftOut } from "./part-test.ts";
+import { briefFor, CASES, ruleOn, SCOPE } from "./planning.ts";
 import { keepSession, sessionOf } from "./plans.ts";
-import { HOW_TO_SEARCH, STEERED, steered, type Limit, type Worker, type WorkerCall, type WorkerReply } from "./ports.ts";
+import { HOW_TO_SEARCH, setupOf, STEERED, steered, type Limit, type Worker, type WorkerCall, type WorkerReply } from "./ports.ts";
 import { commandsFor, idle } from "./proofs.ts";
 import { checkProblem, type Project, type Reviewer } from "./project.ts";
+import { purposeOf, settled, type Purpose } from "./purpose.ts";
 import type { FileDiff, Repo } from "./repo.ts";
 import type { Row, Store } from "./store.ts";
-import { COMMENT_SQL, EDITED, oneLine, PAGE_TOO } from "./owners-words.ts";
-import { answerTold, isRelay, LEADS_SQL, named, ownersWord, quotesTold } from "./who.ts";
-
-/** Who wrote or chose something, at the start of a line. */
-const who = (by: string): string => named(by).replace(/^./, (c) => c.toUpperCase());
+import { PAGE_TOO } from "./owners-words.ts";
 
 export type Proof = Readonly<{ files: readonly Readonly<{ path: string; text: string }>[]; command: string }>;
 export type Raised = Readonly<{ severity: "serious" | "minor"; file: string; line: number; problem: string; harm: string; proof: Proof | null; /** The problem in one line for the owner, who does not read code. */ short?: string; /** What someone who uses the app would see go wrong, or null when nobody would. */ seen?: string | null }>;
 type Settled = Readonly<{ id: number; settled: boolean; why: string }>;
 /** What a second reader says: whether it is so, and why. */
 export type Verdict = Readonly<{ ok: boolean; why: string }>;
-type Shown = Readonly<{ state: "shown" | "refuted" | "none"; why: string; out: string }>;
+export type Shown = Readonly<{ state: "shown" | "refuted" | "none"; why: string; out: string; /** The commands that failed, when it is shown. */ failed?: readonly Failed[] }>;
+/** A finding as it is kept: who raised it, whether its proof stood, and what that proof did on the code from before the change. */
+type Filed = Readonly<Raised & { reviewer: string; shadow: boolean; state: string; before: Before | null }>;
 type Job = Readonly<{ key: string; task: string; attempt: string }>;
 
 const MOST_TRIES = 6;
@@ -62,6 +63,8 @@ export const visible = (f: Raised): boolean => (f.seen ?? "").trim() !== "" && !
 
 const VERDICT = object({ ok: { type: "boolean" }, why: text });
 
+const NOT_RUN = { state: "none", before: null } as const;
+
 const isRaised = (f: any): boolean =>
   (f?.severity === "serious" || f?.severity === "minor") && [f.file, f.problem, f.harm].every((v) => typeof v === "string") && (f.seen === undefined || f.seen === null || typeof f.seen === "string") && Number.isInteger(f.line) &&
   (f.proof === null || (typeof f.proof?.command === "string" && Array.isArray(f.proof.files) && f.proof.files.every((p: any) => typeof p?.path === "string" && typeof p.text === "string")));
@@ -76,6 +79,10 @@ function parse(name: string, reply: WorkerReply): any {
   if (!Array.isArray(value.findings) || !value.findings.every(isRaised)) throw new Error(`${name}: its reply did not fit the format`);
   return value;
 }
+
+/** Who of these reads, where one of them may be left out, but never the last whose word counts on the code, or the change would land unread. */
+export const castOf = (all: readonly Reviewer[], out: (r: Reviewer) => boolean): readonly Reviewer[] =>
+  all.reduce((left, r) => (left.some((o) => o !== r && !o.pictures && !o.shadow) && out(r) ? left.filter((o) => o !== r) : left), all);
 
 /** Whether a reviewer reads this change: by the paths it touches, by a line it adds or removes, or since it stands guard over a
     path that is `guarded`. Code decides, never a model. */
@@ -117,8 +124,8 @@ export class Reviews {
   }
 
   /** Runs a finding's proof on the change. "shown" means its command fails there, as the reviewer said it would. A run in which
-      nothing was tested shows nothing, whatever it ended with. */
-  private async prove(sha: string, name: string, given: Proof | null, signal: AbortSignal, again = false): Promise<Shown> {
+      nothing was tested shows nothing, whatever it ended with. With `only` it runs these of its commands, each on the machine that is named with it. */
+  async prove(sha: string, name: string, given: Proof | null, signal: AbortSignal, again = false, only?: readonly Omit<Failed, "out">[]): Promise<Shown> {
     let proof = given;
     const none = (why: string, out = ""): Shown => ({ state: "none", why, out });
     if (proof === null) return none("it has no proof");
@@ -137,31 +144,37 @@ export class Reviews {
       if (again) proof = beside(proof, name, (p) => existsSync(join(path, p)));
       // A proof may add files, never change the ones under review.
       if (!addFiles(path, proof.files)) return none("one of its files is there already, or is outside the repo");
-      let out = "", failed = false;
-      for (const command of commandsFor(this.project, proof.command, proof.files.map((f) => f.path))) {
-        const ran = await this.checks.once(path, command, signal, { sha: whole, files: proof.files }), empty = idle(ran.out);
+      let out = "";
+      const failed: Failed[] = [];
+      for (const { command, on } of only ?? commandsFor(this.project, proof.command, proof.files.map((f) => f.path)).map((c) => ({ command: c, on: undefined }))) {
+        const ran = await this.checks.once(path, command, signal, { sha: whole, files: proof.files, on }), empty = idle(ran.out);
         out = `${out}$ ${command}\n${tail(ran.out)}\n`;
         if (ran.passed === null) return none("it did not finish", out);
         if (empty !== null) return none(empty, out);
-        failed ||= !ran.passed;
+        if (!ran.passed) failed.push({ command, out: ran.out, on: ran.on });
       }
-      return failed ? { state: "shown", why: "it fails", out } : { state: "refuted", why: "it passes", out };
+      return failed.length > 0 ? { state: "shown", why: "it fails", out, failed } : { state: "refuted", why: "it passes", out };
     } finally {
       await this.repo.drop(path);
     }
   }
 
-  /** Lets a reviewer try a proof before it files it. `call` is its own, such as s/a#1:security. */
-  async tryProof(call: string, proof: Proof, signal: AbortSignal): Promise<string> {
-    const task = call.slice(0, call.lastIndexOf("#")), sha = this.store.one("select sha from commits where task = ?", task)?.sha;
+  /** Runs a proof on the change and, when it fails there, on the code from before it (proof-before.ts). `ref` is the work it is about. */
+  private async both(ref: string, sha: string, name: string, proof: Proof | null, signal: AbortSignal, anew = false): Promise<Shown & Readonly<{ before: Before | null }>> {
+    const shown = await this.prove(sha, name, proof, signal);
+    return { ...shown, before: shown.failed ? await beforeChange(this.store, this.repo, { ref, sha, proof: proof!, shown, anew }, (at, limit) => this.prove(at, name, proof, limit, false, shown.failed), signal) : null };
+  }
+
+  /** Lets a reviewer try a proof before it files it. `call` is its own, such as s/a#1:security. The change is its task's, or the one that is given. */
+  async tryProof(call: string, proof: Proof, signal: AbortSignal, sha = this.store.one("select sha from commits where task = ?", call.slice(0, call.lastIndexOf("#")))?.sha as string | undefined): Promise<string> {
     if (!sha) return "There is no finished change to try it on.";
     const n = this.tries.get(call) ?? 0;
     if (n >= MOST_TRIES) return `You have tried ${MOST_TRIES} proofs, which is the most. File what you have, with proof null where nothing shows it.`;
     this.tries.set(call, n + 1);
     // Its time stands still until it has the answer, since most of that is waiting for room.
     const goOn = this.clocks.get(call)?.hold();
-    const { state, why, out } = await this.prove(sha, `try-${call.replace(/[^a-z0-9]+/gi, "-")}-${n}`, proof, signal).finally(goOn);
-    return `${state === "shown" ? "It fails on this change, as a proof should. Read below that it fails for your reason." : state === "refuted" ? "It passes on this change, so it proves nothing." : `It is no proof as it stands: ${why}.`}\n\n${out}`;
+    const { state, why, out, before } = await this.both(call, sha, `try-${call.replace(/[^a-z0-9]+/gi, "-")}-${n}`, proof, signal, true).finally(goOn);
+    return `${state === "shown" ? `It fails on this change, as a proof should. Read below that it fails for your reason.${before ? ` ${toldBefore(before)}` : ""}` : state === "refuted" ? "It passes on this change, so it proves nothing." : `It is no proof as it stands: ${why}.`}\n\n${out}`;
   }
 
   /** One reader's turn. The limit is on its own time, so what the rest of a review waits for never takes it. */
@@ -188,13 +201,13 @@ export class Reviews {
 
   /** One question about a finished change to a reader who has not seen it, in a session of its own. */
   async judge(task: string, sha: string, question: string, signal: AbortSignal, not?: string): Promise<Verdict> {
-    const reviewer = this.guard(not), n = ++this.judged, row = this.store.one("select title, brief, attempt from tasks where id = ?", task)!;
+    const reviewer = this.guard(not), n = ++this.judged, row = this.store.one("select title, brief, attempt from tasks where id = ?", task)!, brief = briefFor(this.project, this.store, task, row.brief);
     const files = await this.repo.diff(`${sha}^`, sha), path = await this.repo.at(`judge-${task.replace("/", "-")}-${n}`, sha);
     try {
       const worker = this.workers[reviewer.provider], call = `${task}#${row.attempt}:judge-${this.store.now()}-${n}`;
       if (!worker) throw new Error(`no worker is set up for ${reviewer.provider}`);
       const reply = await this.turn(reviewer.provider, worker, { attempt: call, mode: "review", cwd: path, model: reviewer.model, effort: reviewer.effort, session: null, save: () => {}, schema: VERDICT, about: "Second reader",
-        prompt: `${question}\n\nRead the code around the change before you answer. You cannot edit it. Descriptions and comments are claims, not evidence. ${HOW_TO_SEARCH}\n\n${blocks([["What the work was for, by its planner", `${row.title}\n\n${row.brief}`], ["What was settled and said while it was built, each line with who said it as Hamlet kept it", this.decided(task).trim()], ["The change", files.map((f) => f.patch).join("")]])}`,
+        prompt: `${question}\n\nRead the code around the change before you answer. You cannot edit it. Descriptions and comments are claims, not evidence. ${HOW_TO_SEARCH}\n\n${blocks([["What the work was for, by its planner", `${row.title}\n\n${brief}`], ["What was settled and said while it was built, each line with who said it as Hamlet kept it", settled(this.store, task, row.brief).trim()], ["The change", files.map((f) => f.patch).join("")]])}`,
         onEvent: (kind, said) => this.store.event(`worker.${kind}`, call, { text: said.slice(0, 2000) }) }, signal);
       const step = this.store.one("select key from effects where kind in ('judge','review','check') and (ref = ? or ref = ?) and state = 'started'", task, `${task}#${row.attempt}`)?.key;
       if (step) this.engine.spent(step, reply.tokens, reviewer.model ?? `${reviewer.provider} default`);
@@ -220,11 +233,11 @@ export class Reviews {
     }
   }
 
-  /** One question to a reader in a copy of the code, about work that has no change yet. */
-  async readAt(call: string, who: Readonly<{ provider: string; model?: string; effort?: string }>, prompt: string, schema: object, cwd: string, about: string, signal: AbortSignal): Promise<Readonly<{ value: any; tokens: number }>> {
+  /** One question to a reader in a copy of the code, about work that has no change yet. With `bare` it gets no tool, since all it is to go by is in the question. */
+  async readAt(call: string, who: Readonly<{ provider: string; model?: string; effort?: string; bare?: true }>, prompt: string, schema: object, cwd: string, about: string, signal: AbortSignal): Promise<Readonly<{ value: any; tokens: number }>> {
     const worker = this.workers[who.provider];
     if (!worker) throw new Error(`no worker is set up for ${who.provider}`);
-    const reply = await this.turn(who.provider, worker, { attempt: call, mode: "review", cwd, prompt, model: who.model, effort: who.effort, session: null, save: () => {}, schema, about, onEvent: (kind, said) => this.store.event(`worker.${kind}`, call, { text: said.slice(0, 2000) }) }, signal);
+    const reply = await this.turn(who.provider, worker, { attempt: call, mode: "review", cwd, prompt, model: who.model, effort: who.effort, ...(who.bare ? { bare: true } : {}), session: null, save: () => {}, schema, about, onEvent: (kind, said) => this.store.event(`worker.${kind}`, call, { text: said.slice(0, 2000) }) }, signal);
     return { value: read("the reader", reply), tokens: reply.tokens };
   }
 
@@ -237,23 +250,6 @@ Work that breaks one of these rules for code is a real defect too, but a matter 
 ${instructions("code-rules", this.project)}
 
 ${blocks([["The finding, by the other reviewer", words(f)], ["The author's evidence", f.answer], ...(ran === null ? [] : [[`Its proof was run again just now, and ${ran.why}`, ran.out] as const])])}`, signal, f.reviewer);
-  }
-
-  /** What was settled for this task while it was built. Where its plan leaves something out, that has what the owner and the orchestrator
-      wrote to its builder too, who may have let it do that after all. */
-  private decided(task: string): string {
-    const rows = this.store.all("select question, answer, by, why from decisions where task = ? and answer is not null and by != 'dropped' order by rowid", task);
-    const told = this.store.one("select 1 from tasks where id = ? and instr(brief, ?) > 0", task, SCOPE) === undefined ? []
-      : this.store.all(`select m.sender, m.kind, coalesce(${COMMENT_SQL}, m.body) body, q.body asked, c.spot from messages m left join messages q on q.id = m.reply_to left join comments c on c.message = m.id where m.recipient = ? and ${LEADS_SQL.replaceAll("sender", "m.sender")} and m.kind in ('answer', 'note', 'later') and substr(m.body, 1, ?) != ? order by m.id desc limit 10`, task, EDITED.length, EDITED).reverse();
-    // A yes says nothing without what was asked.
-    // On one line each, so that none can write a line of ours.
-    const by = (who: string, text: string, tell = quotesTold): string => oneLine(ownersWord(who) ? tell(text) : text), short = (text: string): string => text.slice(0, 600);
-    // An answer had its quotes named when it was given (Engine.settle).
-    // A session that passes the owner's words on writes to a builder in its own, so they are named as its own. A comment says what it is about.
-    const wrote = (sender: string): string => (isRelay(sender) ? `${named(`session:${sender.slice(sender.indexOf(":") + 1)}`)}, in its own words` : who(sender));
-    const spot = (kept: string): string => { const at = JSON.parse(kept); return `, on the screen ${JSON.stringify(oneLine(`${at.path} ${at.selector}`))}${at.asked ? `, asked ${JSON.stringify(short(oneLine(at.asked)))}` : ""}, ${PAGE_TOO}`; };
-    const messages = told.length === 0 ? "" : `\n\n# Written to its builder while it was built\n\n${told.map((m) => `- ${m.asked && !m.body.includes(m.asked) ? `Its builder asked: ${short(oneLine(m.asked))} ` : ""}${wrote(m.sender)}${m.spot === null ? "" : spot(m.spot)}: ${short(isRelay(m.sender) || m.kind === "answer" ? oneLine(m.body) : by(m.sender, m.body, m.spot === null ? quotesTold : answerTold))}`).join("\n")}`;
-    return messages + (rows.length === 0 ? "" : `\n\n# Settled while it was built\n\n${rows.map((d) => `- ${oneLine(d.question.split("\n")[0])} ${who(d.by)} chose: ${by(d.by, d.answer, answerTold)}${d.why ? ` (${oneLine(d.why)})` : ""}`).join("\n")}`);
   }
 
   private async ask(reviewer: Reviewer, id: string, prompt: string, again: boolean, small: boolean, cwd: string, signal: AbortSignal): Promise<any> {
@@ -270,7 +266,9 @@ ${blocks([["The finding, by the other reviewer", words(f)], ["The author's evide
     // A replay has no step of its own, so there is nothing to add its cost to.
     const step = this.store.one("select key from effects where kind = 'review' and ref = ? and state = 'started'", id)?.key;
     if (step) this.engine.spent(step, reply.tokens, reviewer.model ?? `${reviewer.provider} default`);
-    this.store.event("worker.review", id, { reviewer: reviewer.name, shadow: reviewer.shadow === true, again, tokens: reply.tokens, turns: reply.turns, ms: this.store.now() - from });
+    this.store.event("worker.review", id, { reviewer: reviewer.name, shadow: reviewer.shadow === true, again, tokens: reply.tokens, turns: reply.turns, ms: this.store.now() - from,
+      // A small change may be read with less effort, which says nothing of the others.
+      ...(small && reviewer.smallEffort ? {} : { setup: setupOf(reviewer.provider, reply, reviewer.model ?? `${reviewer.provider} default`) }) });
     return parse(reviewer.name, reply);
   }
 
@@ -312,23 +310,24 @@ ${about}
 ${patch}`;
   }
 
-  /** Reads one change from the start. The replay on past commits uses this with no task behind it. */
-  async first(id: string, sha: string, about: string, files: readonly FileDiff[], small: boolean, cwd: string, signal: AbortSignal, shots: readonly string[] = [], plan = about): Promise<Readonly<Raised & { reviewer: string; shadow: boolean; state: string }>[]> {
-    const cast = this.project.reviewers.filter((r) => (r.pictures ? shots.length > 0 : joins(r, files, this.engine.rules.oneWay.paths)));
-    const patch = files.map((f) => f.patch).join("");
+  /** Reads one change from the start. `why` is what it is for, and `plan` the part of that which its planner wrote (purpose.ts). The bank uses this with no task behind it. */
+  async first(id: string, sha: string, why: string, files: readonly FileDiff[], small: boolean, cwd: string, signal: AbortSignal, shots: readonly string[] = [], plan = why): Promise<Filed[]> {
+    const task = id.split("#")[0], all = this.project.reviewers.filter((r) => (r.pictures ? shots.length > 0 : joins(r, files, this.engine.rules.oneWay.paths)));
+    const cast = castOf(all, (r) => leftOut(this.store, `reviewer:${r.name}`, task));
+    const patch = files.map((f) => f.patch).join(""), about = `${why}${steered(files.map((f) => f.path), this.project) ? `\n\n${STEERED}` : ""}`;
     // One of them looks for the tests of the cases, for what is out of scope and for what was not to change, or each would raise the same missing one.
     // That is read from the plan alone: what a builder wrote stands in `about` too, and may hold any words.
     const wanted = ruleOn(this.project, this.store, "hard") ? asked(plan) : [];
     const one = cast.find((r) => !r.pictures && !r.shadow), asks = (words: string, rule: string): boolean => plan.includes(words) && this.store.setting(`planning.off.${rule}`) === null;
-    const cases = asks(CASES, "cases"), scope = asks(SCOPE, "scope"), same = asks(SAME, "bites"), hard = wanted.length > 0;
+    const cases = asks(CASES, "cases"), scope = asks(SCOPE, "scope"), same = asks(SAME, "bites") && !leftOut(this.store, "bites", task), hard = wanted.length > 0;
     const each = await Promise.all(cast.map(async (r) => {
       const { findings } = await this.ask(r, id, r.pictures ? this.pictureAsk(r, about, shots) : this.firstAsk(r, about, patch, cases && r === one, scope && r === one, same && r === one, hard && r === one), false, small, cwd, signal);
       const judged = [];
       for (const [i, said] of (findings as Raised[]).entries()) {
         const f = this.weigh(id, said, r.pictures === true);
-        const proof = f.severity === "minor" ? "none" : (await this.prove(sha, `${id.replace(/[^a-z0-9]+/gi, "-")}-${r.name}-${i}`, f.proof, signal)).state;
+        const { state: proof, before } = f.severity === "minor" ? NOT_RUN : await this.both(id, sha, `${id.replace(/[^a-z0-9]+/gi, "-")}-${r.name}-${i}`, f.proof, signal);
         const state = f.severity === "minor" ? "minor" : proof === "shown" ? "proven" : proof === "refuted" ? "false" : "unproven";
-        judged.push({ ...f, reviewer: r.name, shadow: r.shadow === true, state });
+        judged.push({ ...f, reviewer: r.name, shadow: r.shadow === true, state, before });
       }
       return judged;
     }));
@@ -348,13 +347,12 @@ ${patch}`;
   private async round(input: Job, signal: AbortSignal): Promise<ReviewResult> {
     const { store } = this;
     const commit = store.one("select * from commits where task = ?", input.task)!;
-    const task = store.one("select title, brief from tasks where id = ?", input.task)!;
     const open = store.all("select * from findings where task = ? and shadow = 0 and state in ('proven','unproven') order by id", input.task);
     if (open.length > 0) return this.again(input, commit, open, signal);
     // The very same code is not reviewed twice: what was open on it has been settled since.
     if (store.setting(`reviewed.${input.task}`) === commit.sha) return { reviewed: true };
-    const files = await this.repo.diff(commit.base, commit.sha);
-    const found = await this.first(input.attempt, commit.sha, `${task.title}\n\n${task.brief}${this.decided(input.task)}${this.tried(input.task, task.brief)}${steered(files.map((f) => f.path), this.project) ? `\n\n${STEERED}` : ""}`, files, Boolean(commit.small), this.repo.tree(input.task), signal, await this.pictures(input.task, commit.sha), task.brief);
+    const files = await this.repo.diff(commit.base, commit.sha), { about, plan } = this.purpose(input.task);
+    const found = await this.first(input.attempt, commit.sha, about, files, Boolean(commit.small), this.repo.tree(input.task), signal, await this.pictures(input.task, commit.sha), plan);
     // One that was stopped keeps nothing: its proofs were cut short, and the next round raises the same findings again.
     signal.throwIfAborted();
     store.tx(() => (store.set(`reviewed.${input.task}`, commit.sha), found.forEach((f) => this.keep(input.task, commit.sha, f))));
@@ -363,21 +361,21 @@ ${patch}`;
     return { reviewed: true, send: `The review found ${blocks.length === 1 ? "a problem" : `${blocks.length} problems`}. Fix each one, or if it is wrong use answer_finding with evidence: when its own reviewer does not accept that, a second one judges it.\n\n${blocks.map(words).join("\n\n")}` };
   }
 
-  private tried(task: string, brief: string): string {
-    return ruleOn(this.project, this.store, "hard") ? triedWords(this.store, task, brief) : "";
+  private purpose(task: string): Purpose {
+    return purposeOf(this.store, task, { shown: (brief) => briefFor(this.project, this.store, task, brief), tried: ruleOn(this.project, this.store, "hard") })!;
   }
 
   /** The finding as it counts, written down when that is more than its reviewer said, so that how often it happens can be read. */
   private weigh(ref: string, said: Raised, pictures: boolean): Raised {
-    const f = pictures || !ruleOn(this.project, this.store, "seen") ? said : weighed(said);
+    const f = pictures || weighed(said) === said || !ruleOn(this.project, this.store, "seen", ref.split("#")[0]) ? said : weighed(said);
     if (f !== said) this.store.event("finding.weighed", ref, { file: f.file, seen: f.seen });
     return f;
   }
 
-  private keep(task: string, sha: string, f: Raised & { reviewer: string; shadow: boolean; state: string }): void {
-    this.store.run("insert into findings (task, sha, reviewer, shadow, severity, file, line, problem, harm, proof, state, short) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      task, sha, f.reviewer, f.shadow ? 1 : 0, f.severity, f.file, f.line, f.problem, f.harm, f.proof === null ? null : JSON.stringify(f.proof), f.state, f.short?.trim() || null);
-    this.store.event("finding.raised", task, { reviewer: f.reviewer, shadow: f.shadow, state: f.state, file: f.file, problem: f.problem, ...(f.short?.trim() ? { short: f.short.trim() } : {}) });
+  private keep(task: string, sha: string, f: Filed): void {
+    this.store.run("insert into findings (task, sha, reviewer, shadow, severity, file, line, problem, harm, proof, state, short, before) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      task, sha, f.reviewer, f.shadow ? 1 : 0, f.severity, f.file, f.line, f.problem, f.harm, f.proof === null ? null : JSON.stringify(f.proof), f.state, f.short?.trim() || null, f.before?.found ?? null);
+    this.store.event("finding.raised", task, { reviewer: f.reviewer, shadow: f.shadow, state: f.state, file: f.file, problem: f.problem, ...(f.short?.trim() ? { short: f.short.trim() } : {}), ...(f.before ? { before: f.before.found } : {}) });
   }
 
   /** What changed since a finding was raised. Once main has moved under the work that holds all that landed meanwhile. Of
@@ -412,7 +410,7 @@ ${rest.slice(0, NAMED).map((f) => `- ${f}`).join("\n")}${rest.length > NAMED ? `
       if (now.state === "none" && idle(now.out) !== null) empty.set(f.id, now.why);
       else verdicts.set(f.id, now.state === "refuted" ? { state: "fixed", why: "its proof now passes" } : { state: "proven", why: now.state === "shown" ? "its proof still fails" : `its proof could not be run again: ${now.why}` });
     }
-    const fresh: (Raised & { reviewer: string; shadow: boolean; state: string })[] = [], back = new Set<string>();
+    const fresh: Filed[] = [], back = new Set<string>();
     const { patch, others } = await this.since(input.task, open, commit.sha);
     const shots = await this.pictures(input.task, commit.sha);
     for (const [name, mine] of Map.groupBy(open, (o) => o.reviewer as string)) {
@@ -422,7 +420,6 @@ ${rest.slice(0, NAMED).map((f) => `- ${f}`).join("\n")}${rest.length > NAMED ? `
         unproven.forEach((o) => verdicts.set(o.id, { state: "unproven", why: `${name} is no longer set up to judge it` }));
         continue;
       }
-      const about = store.one("select title, brief from tasks where id = ?", input.task)!;
       const prompt = `The author has answered your review. Read only what changed since, below. For each finding by id, say whether it is settled: fixed, or shown to be wrong by the author's evidence. Add a finding only for a defect this fix itself brought in.
 ${SHORT}${reviewer.pictures ? "" : `\n${SEEN}`}
 
@@ -430,9 +427,7 @@ ${mine.map((o) => `${words(o)}${empty.has(o.id) ? `\nThat proof is none: ${empty
 
 # What the work is for, as it stands now
 
-${about.title}
-
-${about.brief}${this.decided(input.task)}${this.tried(input.task, about.brief)}
+${this.purpose(input.task).about}
 
 # What changed since your review
 
@@ -444,11 +439,11 @@ ${reviewer.pictures ? `New pictures:\n${shots.join("\n")}` : `${patch}${others}`
         verdicts.set(o.id, said?.settled === true ? { state: o.answer === null ? "fixed" : "answered", why: said.why } : { state: "unproven", why: said?.why ?? "the reviewer did not say it was settled" });
       });
       for (const [i, said] of (reply.findings as Raised[]).entries()) {
-        const f = this.weigh(input.task, said, reviewer.pictures === true), seen = !reviewer.pictures && ruleOn(this.project, store, "seen") && visible(f);
-        const proof = f.severity === "serious" ? (await this.prove(commit.sha, `new-${input.task.replace("/", "-")}-${name}-${i}`, f.proof, signal)).state : "none";
+        const f = this.weigh(input.task, said, reviewer.pictures === true), seen = !reviewer.pictures && visible(f) && ruleOn(this.project, store, "seen", input.task);
+        const { state: proof, before } = f.severity === "serious" ? await this.both(input.task, commit.sha, `new-${input.task.replace("/", "-")}-${name}-${i}`, f.proof, signal) : NOT_RUN;
         // Without a proof a new one is only noted, or a second look could go on for ever. One that somebody would see goes back all the same, once, unless its own proof shows it wrong.
         const state = proof === "shown" ? "proven" : !seen ? "minor" : proof === "refuted" ? "false" : "unproven";
-        fresh.push({ ...f, reviewer: name, shadow: false, state });
+        fresh.push({ ...f, reviewer: name, shadow: false, state, before });
         if (seen && (state === "proven" || state === "unproven")) back.add(f.problem);
       }
     }
@@ -478,5 +473,5 @@ ${reviewer.pictures ? `New pictures:\n${shots.join("\n")}` : `${patch}${others}`
 
 export function words(f: Row): string {
   const proof = f.state === "proven" ? `Shown by: ${JSON.parse(f.proof).command}${JSON.parse(f.proof).files.map((p: any) => `\n  with ${p.path}:\n${p.text.length > 12_000 ? `${p.text.slice(0, 12_000)}\n(cut: read_finding gives all of it)` : p.text}`).join("")}` : "No proof ran for this one.";
-  return `[finding ${f.id}] ${f.file}:${f.line}\n${f.problem}\nHarm: ${f.harm}\n${proof}`;
+  return `[finding ${f.id}] ${f.file}:${f.line}\n${f.problem}\nHarm: ${f.harm}\n${proof}${f.before === "passes" ? `\n${PASSED}` : ""}`;
 }

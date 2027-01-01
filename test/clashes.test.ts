@@ -2,7 +2,7 @@
 // tests again, and a missed one costs a whole batch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
@@ -69,4 +69,19 @@ test("work that touches other lines fits", async (t) => {
   const { repo, start, commit, main } = rig(t);
   main({ "a.txt": TEXT("theirs") });
   assert.deepEqual(await repo.clashes(commit(start, { "c.txt": "new\n" })), []);
+});
+
+test("a worktree is made, and main fetched, while another Git is only half done writing down a worktree of its own", async (t) => {
+  const { repo, start, commit, main } = rig(t), half = join(repo.project.repo, ".git/worktrees/half");
+  main({ "a.txt": TEXT("newer") });
+  const newest = git(repo.project.repo, "rev-parse", "origin/main");
+  commit(start, { "a.txt": TEXT("else") }), git(repo.project.repo, "update-ref", "refs/remotes/origin/main", start);
+  // What `git worktree add` has written at that moment: the last file is there and still empty.
+  mkdirSync(half, { recursive: true });
+  for (const [f, text] of Object.entries({ gitdir: join(half, "gone/.git"), locked: "initializing", HEAD: start, commondir: "" })) writeFileSync(join(half, f), text);
+  assert.throws(() => git(repo.project.repo, "worktree", "add", "--detach", join(half, "../../other"), start), /half\/commondir/, "Git itself gives up there");
+  const whole = setTimeout(() => writeFileSync(join(half, "commondir"), "../..\n"), 400);
+  t.after(() => clearTimeout(whole));
+  const [made, fetched] = await Promise.all([repo.at("one", start), repo.fetchMain()]);
+  assert.deepEqual([git(made, "rev-parse", "HEAD"), fetched], [start, newest]);
 });

@@ -12,6 +12,8 @@
   --bad-press: color-mix(in srgb, var(--bad) 82%, var(--bright));
   --mine: color-mix(in srgb, var(--accent) 10%, var(--chat));
   --built: color-mix(in srgb, var(--good) 14%, var(--bg));
+  --going: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  --stuck: color-mix(in srgb, var(--bad) 18%, var(--panel));
   --checked: color-mix(in srgb, var(--accent) 60%, var(--mute));
   --waited: color-mix(in srgb, var(--mute) 45%, var(--bg));
   --landed: color-mix(in srgb, var(--good) 70%, var(--mute));
@@ -19,8 +21,8 @@
   --veil: rgb(0 0 0 / 0.6);
   --shade: rgb(0 0 0 / 0.35);
 }
-/* The mark is a picture in one colour, so it is cut out of the theme's own. */
-:root[data-theme] .mark img { width: 32px; object-position: -99px; background: var(--accent); mask: url("/hamlet.svg") center / contain no-repeat; }
+/* The mark is a portrait in its own colours, the same in every theme. */
+:root[data-theme] .mark img { width: 32px; }
 
 :root[data-theme="daylight"] {
   color-scheme: light;
@@ -267,10 +269,7 @@
   --del: #4a2436;
 }
 
-/* The first blue of Twitter, which is too light for words on white, so the ones to read have a deeper one. */
-:root[data-theme="bluebird"] .mark img { background: #1da1f2; }
-
 /* Cards are white in these two, and so are the top row and the chat, where a box takes a tint to be seen. One in the owner's own message,
-   which has a tint already, stays white. */
-:root:is([data-theme="ink"], [data-theme="bluebird"]) :is(.top, .well.chat, .asking) { --panel: var(--hover); }
+   which has a tint already, stays white. The columns of the board have that tint too, since its cards stand on them. */
+:root:is([data-theme="ink"], [data-theme="bluebird"]) :is(.top, .well.chat, .asking, .b-columns > section) { --panel: var(--hover); }
 :root:is([data-theme="ink"], [data-theme="bluebird"]) .chat > .me { --panel: var(--deep); }

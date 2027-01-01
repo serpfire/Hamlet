@@ -251,6 +251,40 @@ could break. Wait for my yes. Do not loosen the sandbox, the checks before a lan
 wait for my yes.
 ```
 
+## Try a change on past work
+
+Whether other words, another model or a change to the code make Hamlet better is hard to see from a few tasks. Hamlet can do work again that you accepted already, once with
+each version, and your own tests say which one solved it. A third of that work is kept hidden and is asked only once, so that a change that only fits what was looked at
+does not pass.
+
+First say in harness.json how one of your test files runs, such as `"tests": [{ "under": "test/", "run": "node --test FILE" }]`. Only work that changed such a test can be
+done again. Then, in Hamlet's folder:
+
+1. **Make the cases:** `node src/replays.ts <harness.json> make`. This uses no model, but it runs tests for hours.
+2. **Ask for a run:** `node src/replays.ts <harness.json> ask --was <commit> --now <commit> --cases 10 --hamlet .` Hamlet says what it will most likely use, and the run waits for your yes on **Progress**.
+3. **Start it:** `node src/replays.ts <harness.json> run --ask <number> --sign-in <folder>`. It can be stopped and goes on where it was.
+4. **Look:** `node src/replays.ts <harness.json> show`.
+5. **Ask the hidden ones:** if it looks better, do steps 2 and 3 once more with `--hidden --cases 100`. They answer only once for the same two versions.
+
+- **The two versions** are named by their full commit ids: `git rev-parse HEAD` gives the installed one. Both have to be from 0.8 or later, and need the same packages as the installed one. `--plain` in place of `--was` compares with Claude Code alone.
+- **`--hamlet`** is the clone that holds both, here the folder you are in. It is remembered.
+- **`--sign-in`** is a folder in `~/.harness` with a Claude sign-in of its own, so that no agent can read what is said there. To make one, run `CLAUDE_CONFIG_DIR=~/.harness/sign-in claude` once and sign in.
+- **Your own checkout** of the project holds the finished work, and Hamlet doesn't know where it is. Put `HARNESS_SHUT=<its full path>` before every `run` on this page, with a colon between two, or the agents could read the answers there.
+- **Only Claude** can be counted here. Take reviewers and routes on Codex out of harness.json while this runs.
+
+For the **reviewers** there is a quicker way. `node src/bank.ts <harness.json> pick` finds past changes with a known bug and clean ones like them, again without a model.
+Then copy `agents/reviewer.md` from Hamlet's folder into a new folder and change it there, but leave the words in double braces. `ask`, `run` and `score` compare it with
+today's: name it with `--now '{"name":"mine","folder":"<the new folder, by its full path>"}'`. Hamlet starts this one itself when you press **Allow** on **Progress**, and shows there what
+came of it. Put `HARNESS_SHUT` before the `ask` then. Only with `--hidden` you start it yourself, with `run --ask <number> --sign-in <folder>`.
+
+To look for **ideas** in finished tasks, use `node src/ideas.ts <harness.json> ask`, and `run --ask <number>` after your yes.
+
+To look for a better **builder** for one suggestion on **Progress**, use
+`node src/tries.ts <harness.json> ask --improvement <its number> --commit $(git rev-parse HEAD) --cases 10 --efforts low,high --hamlet .` Hamlet tries up to eight versions of what its
+builder is told, and of its effort. `--models a,b` adds models. After your yes, start it with `run --ask <number> --sign-in <folder>`.
+
+What these find is only a suggestion.
+
 ## Keep your changes when Hamlet updates
 
 When a newer version is out, a card on **Today** says what is new. What you have to do yourself stands first, under **Before you update**. The card has the command to copy, and nothing updates by itself.

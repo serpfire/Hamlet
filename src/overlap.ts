@@ -9,7 +9,7 @@ export type Plan = Readonly<{ key: string; files: readonly string[]; brief: stri
 const MOST = 8, FILES = 3;
 const list = (json: string): string[] => JSON.parse(json);
 /** Work that may touch anything says nothing by its files, so the ones its words name have to do. */
-const touches = (files: readonly string[], brief: string): string[] => [...new Set(files.includes("**") ? pathsIn(withoutLists(brief)) : files)];
+export const touches = (files: readonly string[], brief: string): string[] => [...new Set(files.includes("**") ? pathsIn(withoutLists(brief)) : files)];
 
 /** Work that is planned, being built, or finished and not landed. What is finished is known by what it changed. */
 function open(store: Store): Readonly<{ id: string; swarm: string; stands: string; files: readonly string[] }>[] {

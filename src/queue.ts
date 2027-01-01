@@ -17,7 +17,7 @@ import { commandWords, type LandCheck, type Project } from "./project.ts";
 import { testCommand } from "./proofs.ts";
 import { Red, redOnMain } from "./red.ts";
 import { LISTS_MARK, type Repo } from "./repo.ts";
-import type { Row, Store } from "./store.ts";
+import { BY_TYPE, type Row, type Store } from "./store.ts";
 import { asSwitched } from "./switches.ts";
 import { slowWords } from "./times.ts";
 import { Turn } from "./turns.ts";
@@ -49,6 +49,13 @@ const OVER: readonly string[] = ["landed", "removed", "reverted"];
 /** `powers` are those the orchestrator does it on, when it does it by itself. */
 type Undo = Readonly<{ task: string; out: readonly string[]; why: string; after: "fix" | "leave"; by?: string; powers?: readonly Power[] }>;
 export type UndoLook = Readonly<{ also: string[]; fits: boolean; database: boolean; later: string[] }>;
+
+/** A batch that stopped or waits keeps in its note the step it goes on from, so nothing else may write there. */
+const KEPT = "case when state in ('failed','waiting') then note else ? end";
+/** A batch on its way out of main, also while that stands still. */
+const LEAVING = "(state = 'reverting' or (state in ('failed','waiting') and note like 'reverting%'))";
+/** One place where a change stands on main. Without a commit it was there before its batch. */
+type Part = Readonly<{ batch: number; landed: string | null }>;
 
 export class Queue {
   private readonly engine: Engine;
@@ -110,6 +117,11 @@ export class Queue {
 
   /** A finished task's commit joins the queue. One that does something only the owner decides is held until that is settled. */
   join(task: string, nothing = false): void {
+    // The owner may have put its older version back in line while its agent was at work. One that is being tested makes room, and one past that lands first.
+    if (this.store.one("select 1 from cars where task = ? and state = 'batched'", task)) {
+      if (!this.tested(task)) return this.store.set(`joins.${task}`, nothing ? "nothing" : "work");
+      this.leave(task);
+    }
     cleared(this.store, task);
     if (nothing) return this.giveWay(task);
     this.store.set(`nothing.${task}`, null);
@@ -206,6 +218,7 @@ export class Queue {
 
   next(): void {
     this.tellLive();
+    this.joinKept();
     this.giveKept();
     this.start();
     this.line.wake();
@@ -213,6 +226,9 @@ export class Queue {
 
   private start(): void {
     if (this.store.one(`select 1 from batches where state in ${LIVE}`)) return;
+    // What stopped on its way out of main goes on first once landing was resumed, and the oldest before the others.
+    const again = this.stopped.filter((b) => b.tries === 0), back = again.find((b) => b.note.startsWith("reverting:"));
+    if (back) return this.step(back.id, "reverting", back.why ?? back.note);
     // What the owner wants out goes before anything else, also while the queue is paused.
     const [undo, ...later] = this.undos;
     if (undo) {
@@ -221,17 +237,17 @@ export class Queue {
       if (!out.includes(undo.task)) return this.start();
       const no = undo.by === "orchestrator" ? this.notAlone(undo.task, undo.powers ?? ["undo-live"]) : null;
       if (no !== null) return (this.dropUndo(undo.task, no), this.start());
-      if (this.altersDatabase(cars)) return (this.askUndo(undo.task, undo.why, true, out, undo.by), this.start());
-      const id = this.store.one("insert into batches (cars, state, out) values ('[]', 'reverting', ?) returning id", JSON.stringify(out))!.id;
+      if (this.altersDatabase(this.changedBy(out))) return (this.askUndo(undo.task, undo.why, true, out, undo.by), this.start());
+      const id = this.store.one("insert into batches (cars, state, out, why) values ('[]', 'reverting', ?, ?) returning id", JSON.stringify(out), undo.why)!.id;
       this.store.set(`undo.${id}`, JSON.stringify({ ...undo, out }));
       return this.step(id, "reverting", undo.why);
     }
     if (this.paused !== null) return;
-    const bad = this.store.one("select * from batches where bad is not null and state = 'done' and head is not null order by id desc limit 1");
-    if (bad) {
-      this.store.run("update batches set bad = null where id = ?", bad.id);
-      return this.step(bad.id, "reverting", bad.bad);
-    }
+    const bad = this.store.one("select * from batches where bad is not null and (state = 'done' or (state = 'failed' and tries = 0)) and head is not null order by id desc limit 1");
+    if (bad) return this.takeBack(bad.id, bad.bad, bad.out);
+    // Nothing landed after the last deploy that stopped, or it would have gone out with that, so its own commit is still the newest.
+    const last = again.at(-1);
+    if (last) return this.goLive(last.id, list(last.surfaces));
     const cars = this.ready();
     if (cars.length === 0) return;
     const id = this.store.one("insert into batches (cars, small, state) values (?, ?, 'building') returning id", JSON.stringify(cars.map((c) => c.task)), cars[0].small)!.id;
@@ -268,18 +284,26 @@ export class Queue {
     if (state === "checking") this.line.wake();
   }
 
-  /** A batch that landed while deploys are frozen is live only once what it owes has gone out. */
-  private end(batch: number, state: string, note = "", waits = false): void {
+  /** Has a landed batch taken back out of main, or only these of its changes. Why is kept beside its note, which each try writes over. */
+  private takeBack(batch: number, why: string, out: string | null = null): void {
+    this.store.run("update batches set why = ?, out = ?, bad = null, tries = 0 where id = ?", why, out, batch);
+    this.step(batch, "reverting", why);
+  }
+
+  private end(batch: number, state: string, note = ""): void {
+    this.over(batch, state, note);
+    if (state === "done") this.live(batch);
+    this.next();
+  }
+
+  private over(batch: number, state: string, note: string): void {
     this.turn.give();
     this.store.run("update batches set state = ?, note = ? where id = ?", state, note, batch);
     this.store.event("batch.ended", String(batch), { state, note });
-    if (waits) this.store.set("deploy.waiting", JSON.stringify([...this.waiting, batch]));
-    else if (state === "done") {
-      const out = this.frozen === null ? [...this.waiting, batch] : [batch];
-      if (this.frozen === null) this.store.set("deploy.waiting", null);
-      out.forEach((id) => this.store.all("select task from cars where batch = ? and state = 'landed'", id).forEach((c) => this.store.event("car.live", c.task, { batch: id })));
-    }
-    this.next();
+  }
+
+  private live(batch: number): void {
+    this.store.all("select task from cars where batch = ? and state = 'landed'", batch).forEach((c) => this.store.event("car.live", c.task, { batch }));
   }
 
   private riders(batch: number): string[] {
@@ -343,7 +367,8 @@ export class Queue {
     if (!["building", "checking", "blaming", "pushing"].includes(state)) {
       this.turn.give();
       this.store.run("update batches set state = 'failed', note = ? where id = ?", `${state}: ${tail(why, 10)}`, batch.id);
-      return;
+      // An undo that was asked for meanwhile goes now, and not only once somebody resumes this. Resume takes up all that stopped.
+      return this.next();
     }
     this.riders(batch.id).forEach((t) => this.backInLine(t));
     this.end(batch.id, "failed", `${state}: ${tail(why, 10)}`);
@@ -424,21 +449,24 @@ export class Queue {
     let trouble: string | null = null;
     let broke: string | null = null;
     const cars = this.store.all("select task from cars where batch = ? and state = 'landed' order by rowid", batch.id).map((c) => c.task as string);
-    const path = await this.repo.at(`prove-${batch.id}`, batch.head);
     try {
-      // What still waits to land goes first. An undo went live untested, so it gives way to none.
-      const first = await this.checks.beside(path, batch.head, halves, Infinity, signal);
-      const red = [...first, ...(await this.checks.all(path, batch.head, slow.filter((c) => !halves.includes(c)), signal, false, undefined, undo ? true : "landed"))].filter((r) => r.state !== "ok");
-      unfinished(red);
-      if (red.length === 0) await this.checks.tooSlow(path, batch.head, slow, [], signal, "landed");
-      const found = red.length === 0 || cars.length === 0 ? null : await this.pinpoint(batch, path, red, cars, signal);
-      verdict = found?.verdict ?? null;
-      if (undo && red.length > 0) broke = red.map((r) => `$ ${r.command}\n${tail(r.output)}`).join("\n\n");
-      if (verdict !== null) bad = `it breaks a check that ran after it landed:\n${verdict.guilty.length > 0 ? verdict.guilty.map((g) => `${g.beside.length > 0 ? `It fails together with ${g.beside.join(" and ")}.\n` : ""}${g.why}`).join("\n\n") : found!.mine.map((r) => `$ ${r.command}\n${tail(r.output)}`).join("\n\n")}`;
+      const path = await this.repo.at(`prove-${batch.id}`, batch.head);
+      try {
+        // What still waits to land goes first. An undo went live untested, so it gives way to none.
+        const first = await this.checks.beside(path, batch.head, halves, Infinity, signal);
+        const red = [...first, ...(await this.checks.all(path, batch.head, slow.filter((c) => !halves.includes(c)), signal, false, undefined, undo ? true : "landed"))].filter((r) => r.state !== "ok");
+        unfinished(red);
+        if (red.length === 0) await this.checks.tooSlow(path, batch.head, slow, [], signal, "landed");
+        const found = red.length === 0 || cars.length === 0 ? null : await this.pinpoint(batch, path, red, cars, signal);
+        verdict = found?.verdict ?? null;
+        if (undo && red.length > 0) broke = red.map((r) => `$ ${r.command}\n${tail(r.output)}`).join("\n\n");
+        if (verdict !== null) bad = `it breaks a check that ran after it landed:\n${verdict.guilty.length > 0 ? verdict.guilty.map((g) => `${g.beside.length > 0 ? `It fails together with ${g.beside.join(" and ")}.\n` : ""}${g.why}`).join("\n\n") : found!.mine.map((r) => `$ ${r.command}\n${tail(r.output)}`).join("\n\n")}`;
+      } finally {
+        await this.repo.drop(path);
+      }
     } catch (error) {
+      // Git may fail here too, when something else makes a worktree at the same moment. That is tried again, and ends nothing but this.
       trouble = error instanceof Error ? error.message : String(error);
-    } finally {
-      await this.repo.drop(path);
     }
     if (signal.aborted && signal.reason?.name === "AbortError") return;
     this.engine.finish(effect.key, () => {
@@ -449,14 +477,16 @@ export class Queue {
       if (undo) {
         broke ??= trouble === null ? null : `they never finished: ${tail(trouble, 10)}`;
         if (broke !== null) this.store.event("undo.red", effect.ref, { why: broke.slice(0, 3000) });
-        return void this.store.run("update batches set note = ? where id = ?", broke === null ? "its tests passed after the undo went live" : `tests fail since the undo:\n${broke}`, batch.id);
+        return void this.store.run(`update batches set note = ${KEPT} where id = ?`, broke === null ? "its tests passed after the undo went live" : `tests fail since the undo:\n${broke}`, batch.id);
       }
       if (verdict !== null) this.blamed(batch.id, cars.length, verdict);
-      // Only what broke it comes back out, with what builds on it. When nobody can be shown to have, all of it does.
-      const guilty = verdict?.guilty.map((g) => g.task) ?? [];
-      const out = this.asRiders(cars).filter((r) => guilty.includes(r.task) || r.needs.some((n) => guilty.includes(n))).map((r) => r.task);
-      this.store.run("update batches set out = ? where id = ?", out.length > 0 && out.length < cars.length ? JSON.stringify(out) : null, batch.id);
-      this.store.run("update batches set note = ?, bad = ? where id = ?", bad !== null ? "a slow check failed after it landed" : trouble !== null ? `its slow checks never finished: ${tail(trouble, 3)}` : "its slow checks passed after it landed", bad, batch.id);
+      // Only what broke it comes back out, with what builds on it or is the same. When nobody can be shown to have, all of it does.
+      const guilty = verdict?.guilty.map((g) => g.task) ?? [], riders = this.asRiders(cars), broken = riders.filter((r) => guilty.includes(r.task)).map((r) => r.commit);
+      const out = riders.filter((r) => broken.includes(r.commit) || r.needs.some((n) => guilty.includes(n))).map((r) => r.task);
+      // One that is on its way out already has its order, and it takes no second one.
+      this.store.run(`update batches set bad = ?, out = ? where id = ? and not ${LEAVING}`, bad, out.length > 0 && out.length < cars.length ? JSON.stringify(out) : null, batch.id);
+      const said = bad !== null ? "a slow check failed after it landed" : trouble !== null ? `its slow checks never finished: ${tail(trouble, 3)}` : "its slow checks passed after it landed";
+      this.store.run(`update batches set proof = ?, note = ${KEPT} where id = ? and head is not null`, said, said, batch.id);
       this.next();
     }, trouble !== null ? "failed" : bad !== null ? "found problems" : "ok");
   }
@@ -482,6 +512,12 @@ export class Queue {
       task, commit: this.store.one("select landed from cars where task = ?", task)!.landed, paths: list(this.store.one("select paths from commits where task = ?", task)?.paths ?? "[]"),
       needs: this.store.all("with recursive up(n) as (select needs from deps where task = ? union select needs from deps join up on task = n) select n from up", task).map((r) => r.n as string).filter((n) => tasks.includes(n)),
     }));
+  }
+
+  /** Those with a commit of their own. What main held already has none: it can have broken nothing, and there is nothing of it to take out.
+      Of two that are the same only the first counts. */
+  private adding(tasks: readonly string[]): Rider[] {
+    return this.asRiders(tasks).filter((r, i, all) => r.commit !== null && all.findIndex((o) => o.commit === r.commit) === i);
   }
 
   /** The same check on the failed test files alone, for a project that says how to run a few or one. */
@@ -514,7 +550,7 @@ export class Queue {
     // Where a whole check would be run again, or many files one after another, the failed files alone are asked first.
     const named = this.pointed(red, files);
     if (named.size > 0 && (few.flat().length > MOST || few.some((f, i) => f.some((x) => x.command === red[i].command)))) {
-      const found = await searchMany({ repo: this.repo, checks: this.checks, blame: this.blames }, batch.id, { base: batch.base, head: batch.head, path, riders: this.asRiders(tasks), tests: named, unlisted }, signal);
+      const found = await searchMany({ repo: this.repo, checks: this.checks, blame: this.blames }, batch.id, { base: batch.base, head: batch.head, path, riders: this.adding(tasks), tests: named, unlisted }, signal);
       if (found !== null) return found;
     }
     const seen = recorder(path);
@@ -532,7 +568,7 @@ export class Queue {
     const mine = still.filter((r) => !already.includes(r.command));
     const verdict = mine.length === 0 ? null : tasks.length === 1 && !unlisted
       ? { guilty: [{ task: tasks[0], why: mine.map((r) => `$ ${r.command}\n${tail(r.output)}`).join("\n\n"), beside: [] }], suspects: [...tasks], how: "record" as const, runs: 0 }
-      : await this.blames.find(batch.id, { base: batch.base, head: batch.head, riders: this.asRiders(tasks), red: mine, ran, tests }, path, signal);
+      : await this.blames.find(batch.id, { base: batch.base, head: batch.head, riders: this.adding(tasks), red: mine, ran, tests }, path, signal);
     if (!verdict?.passed) return { mine, already, verdict };
     // The trees that were tried wrote the lists anew. A batch that holds an old one fails for that, and is not to land as if it had passed.
     if (unlisted) throw new Unlisted(`${mine.map((r) => r.command).join(", ")} fails only where a list was not written: ${notWritten}`);
@@ -637,25 +673,49 @@ export class Queue {
     return this.store.setting("deploy.frozen");
   }
 
+  /** What main has and the live app does not since deploys were frozen, in the order it goes out. */
   get owed(): string[] {
-    return list(this.store.setting("deploy.owed") ?? "[]");
+    const kept = list(this.store.setting("deploy.owed") ?? "[]");
+    return this.project.deploys.map((d) => d.name).filter((n) => kept.includes(n));
   }
 
-  /** The batches that landed during a freeze and are not live yet. */
+  /** The batches that are over and on main, and live only once a later deploy has put out the surfaces they still have. */
   private get waiting(): number[] {
     return JSON.parse(this.store.setting("deploy.waiting") ?? "[]");
   }
 
-  /** Sends a batch's surfaces out in the project's order, or notes them as owed while deploys are frozen. */
+  private set waiting(batches: readonly number[]) {
+    this.store.set("deploy.waiting", batches.length === 0 ? null : JSON.stringify([...new Set(batches)]));
+  }
+
+  /** Ends a batch whose own deploy does not go out now. Its surfaces go out with a later one. */
+  private later(batch: number, note: string): void {
+    this.over(batch, "done", note);
+    this.waiting = [...this.waiting, batch];
+  }
+
+  /** A surface went live with all that is on main, so no batch waits for it any more, and one that waits for no other is live. An older
+      version kept no surfaces for those: they wait for all that goes out now. */
+  private wentOut(name: string, now: readonly string[]): void {
+    this.waiting = this.waiting.filter((id) => {
+      const own = list(this.store.one("select surfaces from batches where id = ?", id)!.surfaces), left = (own.length > 0 ? own : now).filter((n) => n !== name);
+      this.store.run("update batches set surfaces = ? where id = ?", JSON.stringify(left), id);
+      if (left.length === 0) this.live(id);
+      return left.length > 0;
+    });
+  }
+
+  /** Sends a batch's surfaces out, or notes them as owed while deploys are frozen. A deploy that stopped goes out with what landed after it,
+      and behind that: by itself it would put its own older commit live, with what was taken out since. */
   private goLive(batch: number, names: readonly string[]): void {
-    const order = this.project.deploys.map((d) => d.name).filter((n) => names.includes(n));
-    if (order.length > 0 && this.frozen !== null) {
-      this.store.set("deploy.owed", JSON.stringify(this.project.deploys.map((d) => d.name).filter((n) => order.includes(n) || this.owed.includes(n))));
-      return this.end(batch, "done", `landed; its deploy waits: ${this.frozen}`, true);
-    }
+    const stopped = this.stopped.filter((b) => b.id !== batch && b.note.startsWith("deploying:")), order = [...new Set([...names, ...stopped.flatMap((b) => list(b.surfaces))])];
+    stopped.forEach((b) => this.later(b.id, `its deploy goes out with batch ${batch}`));
     this.store.run("update batches set surfaces = ? where id = ?", JSON.stringify(order), batch);
-    if (order.length > 0) this.step(batch, "deploying", order.join(", then "));
-    else this.end(batch, "done");
+    if (order.length === 0) return this.end(batch, "done");
+    if (this.frozen === null) return this.step(batch, "deploying", order.join(", then "));
+    this.store.set("deploy.owed", JSON.stringify([...this.owed, ...order]));
+    this.later(batch, `landed; its deploy waits: ${this.frozen}`);
+    this.next();
   }
 
   private async command(batch: Row, command: string, signal: AbortSignal): Promise<Readonly<{ ok: boolean; out: string }>> {
@@ -671,6 +731,8 @@ export class Queue {
 
   /** One surface at a time, so a restart goes on from the one it was at. */
   private async deploy(batch: Row, signal: AbortSignal): Promise<(b: Row) => void> {
+    // A freeze holds for a deploy that is tried again or goes on after a stop, too.
+    if (this.frozen !== null) return (b) => this.goLive(b.id, list(b.surfaces));
     const [name, ...rest] = list(batch.surfaces);
     const surface = this.project.deploys.find((d) => d.name === name);
     if (!surface) throw new Error(`there is no deploy called ${name}`);
@@ -680,6 +742,7 @@ export class Queue {
     if (live.ok) {
       return (b) => {
         this.store.event("deploy.live", name, { batch: b.id, head: b.head });
+        this.wentOut(name, list(b.surfaces));
         this.store.run("update batches set surfaces = ? where id = ?", JSON.stringify(rest), b.id);
         if (rest.length > 0) this.step(b.id, "deploying", rest.join(", then "));
         else this.end(b.id, "done");
@@ -689,7 +752,7 @@ export class Queue {
     const undone = surface.undo ? await this.command(batch, surface.undo, signal) : null;
     const undo = undone === null ? "" : undone.ok ? "\nWhat was live before is back." : `\nPutting back what was live also failed: ${tail(undone.out, 10)}`;
     if (batch.cars === "[]") throw new Error(`the ${name} live check fails with no new change in it: ${tail(live.out)}${undo}`);
-    return (b) => this.step(b.id, "reverting", `the live check failed: ${name}: ${tail(live.out)}${undo}`);
+    return (b) => this.takeBack(b.id, `the live check failed: ${name}: ${tail(live.out)}${undo}`);
   }
 
   /** A batch with no cars: what is in main already, going live. */
@@ -701,15 +764,39 @@ export class Queue {
     return list(this.store.one("select paths from commits where task = ?", task)?.paths ?? "[]");
   }
 
-  /** The live changes built on this one, near or far, and itself: the newest first, which is the order they can come out in. */
+  /** The live changes built on this one, near or far, those that share a commit with one of them, and itself, the newest first. */
   private liveOn(task: string): Row[] {
-    const up = this.store.all("with recursive up(t) as (select ? union select d.task from deps d join up on d.needs = up.t) select t from up", task).map((r) => r.t as string);
-    const place = (c: Row): number => list(this.store.one("select cars from batches where id = ?", c.batch)?.cars ?? "[]").indexOf(c.task);
-    return this.store.all("select * from cars where state = 'landed' and landed is not null").filter((c) => up.includes(c.task)).sort((a, b) => b.batch - a.batch || place(b) - place(a));
+    const up = this.store.all(`with recursive up(t) as (select ? union select d.task from deps d join up on d.needs = up.t
+      union select o.task from up join cars c on c.task = up.t and c.state = 'landed' join cars o on o.landed = c.landed and o.state = 'landed') select t from up`, task).map((r) => r.t as string);
+    const cars = new Map(this.store.all("select * from cars where state = 'landed'").filter((c) => up.includes(c.task)).map((c) => [c.task as string, c]));
+    return [...new Set(this.commitsOf([...cars.keys()]).map((c) => c.task))].map((t) => cars.get(t)!);
   }
 
-  private altersDatabase(cars: readonly Row[]): boolean {
-    return cars.some((c) => this.pathsOf(c.task).some((f) => (this.project.asks?.migrations ?? []).some((m) => pathsOverlap(m, f))));
+  /** The commits that hold these changes on main, the newest first, which is the order they can come out in. One that was sent back after it
+      landed, and landed again, has one for each time. */
+  private commitsOf(tasks: readonly string[]): Readonly<{ task: string; batch: number; landed: string }>[] {
+    const place = (c: Part & { task: string }): number => list(this.store.one("select cars from batches where id = ?", c.batch)?.cars ?? "[]").indexOf(c.task);
+    return tasks.flatMap((task) => [...(this.store.all("select batch, landed from cars where task = ? and state = 'landed'", task) as Part[]), ...this.before(task)].map((p) => ({ task, batch: p.batch, landed: p.landed! })))
+      .filter((c, i, all) => c.landed !== null && all.findIndex((o) => o.task === c.task && o.landed === c.landed) === i).sort((a, b) => b.batch - a.batch || place(b) - place(a));
+  }
+
+  /** What says in a commit that these of each batch are out of main, so that a rollback of the rest leaves them alone. */
+  private notes(commits: ReturnType<Queue["commitsOf"]>): string[] {
+    return [...Map.groupBy(commits, (c) => c.batch)].map(([id, some]) => ({ id, some, head: this.store.one("select head from batches where id = ?", id)?.head })).filter((n) => n.head).map((n) => `Harness-Revert: batch ${n.id} ${n.head} ${shasOf(n.some).map((c) => c.slice(0, 12)).join(" ")}`);
+  }
+
+  /** Where a change stood on main as it was sent back, the newest first. It stays there when that lands again. */
+  private before(task: string): Part[] {
+    const { more = [], ...last } = JSON.parse(this.store.setting(`was.${task}`) ?? "{}");
+    return last.batch === undefined ? [] : [last, ...more];
+  }
+
+  private keepBefore(task: string, [last, ...more]: readonly Part[]): void {
+    this.store.set(`was.${task}`, last === undefined ? null : JSON.stringify(more.length === 0 ? last : { ...last, more }));
+  }
+
+  private altersDatabase(paths: readonly string[]): boolean {
+    return paths.some((f) => (this.project.asks?.migrations ?? []).some((m) => pathsOverlap(m, f)));
   }
 
   private askUndo(task: string, why: string, database: boolean, out: readonly string[], by = "owner"): void {
@@ -722,16 +809,19 @@ export class Queue {
 
   /** What taking one live change out would mean: the live changes built on it, which come out too, newest first, and whether later work or a change to the database stands in the way. */
   async undoLook(task: string): Promise<UndoLook> {
-    if (this.needCar(task, ["landed"]).landed === null) throw new Refused([`${task} reached main another way, so there is no commit of it here to take out`]);
-    const cars = this.liveOn(task), out = cars.map((c) => c.task as string), database = this.altersDatabase(cars);
-    const left = await this.repo.without(await this.repo.upstreamNow(), cars.map((c) => c.landed)), files = "files" in left ? left.files : [];
-    const later = files.length === 0 ? [] : this.store.all("select * from cars where state = 'landed' and landed is not null order by batch desc, rowid desc").filter((c) => c.batch >= cars.at(-1)!.batch && !out.includes(c.task) && this.pathsOf(c.task).some((f) => files.includes(f))).map((c) => c.task as string);
+    this.needCar(task, ["landed"]);
+    const cars = this.liveOn(task), out = cars.map((c) => c.task as string), commits = this.commitsOf(out);
+    if (!out.includes(task)) throw new Refused([`${task} reached main another way, so there is no commit of it here to take out`]);
+    // What an earlier landing of it changed is kept only in its commit.
+    const older = commits.filter((c) => !cars.some((o) => o.landed === c.landed)).map((c) => this.repo.diff(`${c.landed}^`, c.landed)), database = this.altersDatabase([...this.changedBy(out), ...(await Promise.all(older)).flat().map((f) => f.path)]);
+    const left = await this.repo.without(await this.repo.upstreamNow(), shasOf(commits)), files = "files" in left ? left.files : [];
+    const later = files.length === 0 ? [] : this.store.all("select * from cars where state = 'landed' and landed is not null order by batch desc, rowid desc").filter((c) => c.batch >= commits.at(-1)!.batch && !out.includes(c.task) && this.pathsOf(c.task).some((f) => files.includes(f))).map((c) => c.task as string);
     return { also: out.filter((t) => t !== task), fits: files.length === 0 && !database, database, later };
   }
 
   /** Whether a change is on its way out of the live app, or waits for that. */
   get undoing(): boolean {
-    return this.undos.length > 0 || (this.unfinished !== undefined && isUndo(this.unfinished)) || this.store.one(`select 1 from batches where cars = '[]' and out is not null and state in ${LIVE}`) !== undefined;
+    return this.undos.length > 0 || this.stopped.some(isUndo) || this.store.one(`select 1 from batches where cars = '[]' and out is not null and state in ${LIVE}`) !== undefined;
   }
 
   /** The orchestrator takes one live change out by itself, by the same way and with the same looks as the owner's button. Only one that comes out
@@ -773,14 +863,18 @@ export class Queue {
     return riding === undefined ? null : `${riding} is built on it and is landing now`;
   }
 
-  /** Ends an undo of the orchestrator's that landing stopped on, once the owner has the same change taken out. Left as it was, it would be begun
-      again when landing is resumed, and take out what was mended since. */
+  /** The undos that landing stopped on before they were out of main, by their batches. */
+  private get stoppedUndos(): Readonly<{ id: number; undo: Undo }>[] {
+    return this.stopped.filter(isUndo).flatMap(({ id }) => { const kept = this.store.setting(`undo.${id}`); return kept === null ? [] : [{ id, undo: JSON.parse(kept) as Undo }]; });
+  }
+
+  /** Ends each undo that landing stopped on and that takes out no more than the owner has taken out now. Left as it was, it would be begun again
+      when landing is resumed, and take out what was mended since. */
   private closeStopped(out: readonly string[]): void {
-    const stuck = this.unfinished;
-    if (stuck === undefined || !isUndo(stuck) || !list(stuck.out).some((t) => out.includes(t))) return;
-    if (JSON.parse(this.store.setting(`undo.${stuck.id}`) ?? "null")?.by !== "orchestrator") return;
-    this.store.set(`undo.${stuck.id}`, null);
-    this.store.run("update batches set out = null, note = 'The owner asked for it instead' where id = ?", stuck.id);
+    this.stoppedUndos.filter(({ undo }) => undo.out.every((t) => out.includes(t))).forEach(({ id }) => {
+      this.store.set(`undo.${id}`, null);
+      this.store.run("update batches set out = null, note = 'The owner asked for it anew' where id = ?", id);
+    });
   }
 
   /** One the orchestrator had asked for is not done after all. The owner was told that it would be, so the owner hears this too. */
@@ -802,7 +896,7 @@ export class Queue {
       // The owner's own press takes the place of one the orchestrator had waiting, which could still be dropped.
       if (by !== "orchestrator") this.store.set("undos", JSON.stringify(this.undos.filter((u) => u.by !== "orchestrator" || !u.out.some((t) => out.includes(t)))));
       if (by !== "orchestrator") this.closeStopped(out);
-      if (this.undos.some((u) => u.out.some((t) => out.includes(t)))) throw new Refused([`${task} is on its way out already`]);
+      if ([...this.undos, ...this.stoppedUndos.map((s) => s.undo)].some((u) => u.out.some((t) => out.includes(t)))) throw new Refused([`${task} is on its way out already`]);
       if (!look.fits) return void ((said = "Hamlet has the undo built"), this.askUndo(task, why, look.database, out, by));
       this.store.set("undos", JSON.stringify([...this.undos, { task, out, why, after, by, ...(powers ? { powers } : {}) }]));
       this.interrupt("stopped to take a live change out; its changes went back in line", "stopped for an undo");
@@ -845,23 +939,32 @@ export class Queue {
     this.interrupt(`stopped to take ${task} out; the others are tested again without it`, `${task} was taken out`);
   }
 
+  /** What goes live once `sha` took something out of main, where `before` is main as it was. Found there from an earlier try, it may have more
+      on top of it that is live already, such as an undo that went out while this one stood still. */
+  private async outWith(before: string, sha: string): Promise<string> {
+    return (await this.repo.holds(before, sha)) ? before : sha;
+  }
+
   private async takeOut(batch: Row, signal: AbortSignal): Promise<(b: Row) => void> {
     const { task, out, why, after, by = "owner" } = JSON.parse(this.store.setting(`undo.${batch.id}`)!) as Undo;
-    const cars = out.map((t) => this.store.one("select * from cars where task = ?", t)!);
-    const notes = [...Map.groupBy(cars, (c) => c.batch as number)].map(([id, some]) => ({ id, some, head: this.store.one("select head from batches where id = ?", id)?.head })).filter((n) => n.head).map((n) => `Harness-Revert: batch ${n.id} ${n.head} ${n.some.map((c) => c.landed.slice(0, 12)).join(" ")}`);
+    const commits = this.commitsOf(out);
+    // What stopped may find its change gone: a rollback of its batch took it out meanwhile.
+    if (commits.length === 0) return (b) => (this.store.set(`undo.${b.id}`, null), this.store.run("update batches set out = null where id = ?", b.id), this.end(b.id, "done", "it had come out of main already"));
+    const notes = this.notes(commits);
     // A figure may be kept by the digest of the code that made it, so a digest that stays behind would pass the old code's figures off as the new one's.
     const more = async (made: string): Promise<string> => {
       const path = await this.repo.at(`undo-${batch.id}`, made);
       try {
-        return (await this.relist(batch.id, path, this.changedBy(out), signal)).length === 0 ? made : await this.repo.amend(path);
+        return (await this.relist(batch.id, path, await this.repo.changed(made), signal)).length === 0 ? made : await this.repo.amend(path);
       } finally {
         await this.repo.drop(path);
       }
     };
-    const base = await this.repo.fetchMain(), sha = await this.repo.takeOut(`Harness-Undo: batch ${batch.id} ${task}`, cars.map((c) => c.landed), why, notes, more), wrote = sha === null ? [] : await this.listsIn(sha);
+    const base = await this.repo.fetchMain(), sha = await this.repo.takeOut(`Harness-Undo: batch ${batch.id} ${task}`, shasOf(commits), why, notes, more), files = sha === null ? [] : (await this.repo.diff(`${sha}^`, sha)).map((f) => f.path), head = sha === null ? null : await this.outWith(base, sha);
     return (b) => {
       this.store.set(`undo.${b.id}`, null);
-      this.wrote(b.id, wrote);
+      // Its commit tells best what has to go out and be tested: an earlier part of a change is known by nothing else.
+      this.store.set(`lists.${b.id}`, JSON.stringify(files));
       if (sha !== null) out.forEach((t) => this.store.set(`was.${t}`, null));
       if (sha === null) {
         this.askUndo(task, why, false, out, by);
@@ -873,7 +976,7 @@ export class Queue {
       const still = out.filter((t) => this.store.one("select 1 from cars where task = ? and state = 'landed'", t));
       if (after === "fix") {
         // It comes back changed, or on the owner's own button, however far main moves.
-        still.forEach((t) => this.eject(t, t === task ? `It was taken out of the live app by ${named(by)}: ${why}` : `It came out of the live app because it is built on ${task}, which was taken out by ${named(by)}: ${why}. Once that is fixed, see that this still works on it`, null, true));
+        still.forEach((t) => this.eject(t, t === task ? `It was taken out of the live app by ${named(by)}: ${why}` : `It came out of the live app together with ${task}, which was taken out by ${named(by)}: ${why}. Once that is fixed, see that this still works on it`, null, true));
       } else {
         still.forEach((t) => this.store.run("update cars set state = 'reverted', batch = null, note = ? where task = ?", `taken out of the live app: ${why}`, t));
         this.store.all("select task from cars where state = 'queued'").filter((c) => needsOf(this.store, c.task).some((n) => out.includes(n))).forEach((c) => {
@@ -881,34 +984,44 @@ export class Queue {
           this.store.event("queue.hold", c.task, { by });
         });
       }
-      this.store.run("update batches set base = ?, head = ? where id = ?", base, sha, b.id);
+      this.store.run("update batches set base = ?, head = ? where id = ?", base, head, b.id);
       this.store.event("change.undone", task, { why, by, after, also: out.filter((t) => t !== task) });
       if (this.landChecks(b).length > 0) this.engine.effect(`prove:${b.id}:1`, "prove", String(b.id));
       this.red.look();
-      this.goLive(b.id, this.surfaces({ ...b, head: sha }));
+      this.goLive(b.id, this.surfaces({ ...b, head }));
     };
   }
 
   private async revert(batch: Row, signal: AbortSignal): Promise<(b: Row) => void> {
     if (isUndo(batch)) return this.takeOut(batch, signal);
-    const why: string = batch.note;
+    // An older version kept the reason in the note alone.
+    const why: string = batch.why ?? batch.note;
     const some: string[] | null = batch.out === null ? null : list(batch.out);
     // All of it is read from git. A car's own state does not say what is in main: one sent back as its batch landed is no longer "landed".
-    const sha = await this.repo.revert(batch.id, batch.base, batch.head, why, some === null ? undefined : this.asRiders(some).map((r) => r.commit), (path) => this.relist(batch.id, path, this.changed(batch), signal)), wrote = await this.listsIn(sha);
+    const riding = this.store.all("select task from cars where batch = ? and state = 'landed' and landed is not null", batch.id).map((c) => c.task as string);
+    // What landed later and builds on it cannot stand without it, so it comes out first.
+    const also = [...new Set(riding.filter((t) => some === null || some.includes(t)).flatMap((t) => this.liveOn(t).map((c) => c.task as string)))].filter((t) => !riding.includes(t)), on = this.commitsOf(also).filter((c) => c.batch !== batch.id);
+    const before = await this.repo.fetchMain(), sha = await this.repo.revert(batch.id, batch.base, batch.head, why, some === null ? undefined : shasOf(this.commitsOf(some).filter((c) => c.batch === batch.id)).reverse(), (path) => this.relist(batch.id, path, [...this.changed(batch), ...this.changedBy(also)], signal), { commits: shasOf(on), notes: this.notes(on) }), wrote = await this.listsIn(sha), head = await this.outWith(before, sha);
     return (b) => {
-      const cars = this.store.all("select task from cars where batch = ? and state = 'landed' order by rowid", b.id).map((c) => c.task as string).filter((t) => some === null || some.includes(t));
-      cars.forEach((t) => this.eject(t, `It landed and was taken back out of main: ${why}`, sha, true));
-      this.store.all("select key, value from settings where key >= 'was.' and key < 'was/'").filter((s) => JSON.parse(s.value).batch === b.id && (some === null || some.includes(s.key.slice(4)))).forEach((s) => this.store.set(s.key, null));
+      const gone = (task: string): boolean => some === null || some.includes(task);
+      // One without a commit was on main before this batch and is there still.
+      this.store.all("select task from cars where batch = ? and state = 'landed' and landed is not null order by rowid", b.id).filter((c) => gone(c.task)).forEach((c) => this.eject(c.task, `It landed and was taken back out of main: ${why}`, sha, true));
+      // One that the owner sent back meanwhile is with its agent already.
+      also.filter((t) => this.store.one("select 1 from cars where task = ? and state = 'landed'", t)).forEach((t) => this.eject(t, `It came out of main together with batch ${b.id}, which it builds on: ${why}. Once that is fixed, see that this still works on it`, null, true));
+      also.forEach((t) => this.keepBefore(t, this.before(t).filter((p) => p.batch === b.id)));
+      this.store.all("select substr(key, 5) task from settings where key >= 'was.' and key < 'was/'").filter((s) => gone(s.task) && this.before(s.task).some((p) => p.batch === b.id)).forEach((s) => this.keepBefore(s.task, this.before(s.task).filter((p) => p.batch !== b.id)));
       // One sent back earlier may have a tree made while its change was in main, so that tree is made again too.
       if (some === null) this.store.run("update commits set base = '' where task in (select ref from events where type = 'car.landed' and json_extract(data, '$.batch') = ?) and task in (select task from cars where state = 'ejected')", b.id);
       // A batch with some of its changes still in main keeps its head, so the rest of it can be read and rolled back.
-      this.store.run("update batches set head = case when ? then null else head end, state = 'done', out = null, note = ? where id = ?", some === null ? 1 : 0, `${some === null ? "reverted" : `${some.join(" and ")} came back out`}: ${why}`, b.id);
+      this.store.run("update batches set head = case when ? then null else head end, state = 'done', out = null, why = null, bad = null, proof = null, note = ? where id = ?", some === null ? 1 : 0, `${some === null ? "reverted" : `${some.join(" and ")} came back out`}: ${why}`, b.id);
       this.store.event("batch.ended", String(b.id), { state: "done", note: "reverted" });
       this.red.look();
       // What is live now is the bad code, so the reverted main goes out next, as a batch of its own with no cars.
-      const names = this.surfaces(b, wrote);
+      const left = list(b.surfaces), names = [...this.surfaces(b, [...wrote, ...this.changedBy(also)]), ...left];
       if (names.length === 0) return this.next();
-      this.goLive(this.bare(b.head, sha), names);
+      // What of it stays on main and was not live yet is so with that.
+      if (left.length > 0) this.waiting = [...this.waiting, b.id];
+      this.goLive(this.bare(b.head, head), names);
     };
   }
 
@@ -1071,12 +1184,22 @@ export class Queue {
     this.store.set(`nothing.${task}`, null);
     if (had !== null && had.sha !== null) this.store.run("insert or ignore into commits (task, base, sha, paths) values (?, '', ?, ?)", task, had.sha, had.paths);
     const car = this.store.one("select state, batch, landed from cars where task = ?", task);
-    if (car?.state === "landed") this.store.set(`was.${task}`, JSON.stringify({ batch: car.batch, landed: car.landed }));
+    if (car?.state === "landed") this.keepBefore(task, [{ batch: car.batch, landed: car.landed }, ...this.before(task).filter((p) => p.landed !== car.landed)]);
     // Its worktree is made again on current main, with its own change there already when it has landed.
     this.store.run("update commits set base = '' where task = ?", task);
     this.store.run("update cars set state = 'ejected', ejects = 0, batch = null where task = ?", task);
     atFault(this.store, task, null, words || "it was sent back to be changed");
     this.engine.sendBack(task, words, null, from);
+  }
+
+  /** Has the newer versions join that waited for an older one to land. When that came back out, its agent is at work anew and brings another. */
+  private joinKept(): void {
+    this.store.all(`select substr(s.key, 7) task, s.value, c.state, c.batch, c.landed from settings s join cars c on c.task = substr(s.key, 7) left join batches b on b.id = c.batch
+      where s.key >= 'joins.' and s.key < 'joins/' and c.state != 'batched' and (c.state != 'landed' or b.id is null or b.state = 'done')`).forEach((c) => {
+      this.store.set(`joins.${c.task}`, null);
+      if (c.state === "landed") this.keepBefore(c.task, [{ batch: c.batch, landed: c.landed }, ...this.before(c.task).filter((p) => p.landed !== c.landed)]);
+      if (["landed", "queued", "held"].includes(c.state)) this.join(c.task, c.value === "nothing");
+    });
   }
 
   /** Gives agents the words that were kept while their change was in a batch, once it is live or back in line. */
@@ -1096,7 +1219,7 @@ export class Queue {
   /** With minutes it ends by itself, by `endPause`. */
   pause(why: string, by = "owner", minutes: number | null = null): string {
     let told = "";
-    this.tool("pause", "queue", () => void (told = pauseBy(this.store, why, by, minutes, this.unfinished !== undefined)), { by, minutes });
+    this.tool("pause", "queue", () => void (told = pauseBy(this.store, why, by, minutes, this.stopped.length > 0)), { by, minutes });
     return told;
   }
 
@@ -1107,28 +1230,35 @@ export class Queue {
     return true;
   }
 
-  /** The last batch that stopped after its push, which goes on only when someone resumes the queue. */
-  private get unfinished(): Row | undefined {
-    return this.store.one("select * from batches where state = 'failed' and (head is not null or (cars = '[]' and out is not null)) and (note like 'deploying:%' or note like 'reverting:%') order by id desc limit 1");
+  /** The batches that stopped after their push and go on once someone resumes the queue, the oldest first. Resume gives them their tries anew,
+      and by that start() knows them. One that was passed over by a resume or by what landed since is an older version's: nobody looks at it
+      any more, and what it would do may be wrong by now, so it never goes on. */
+  private get stopped(): Row[] {
+    return this.store.all(`select * from batches b where state = 'failed' and (head is not null or (cars = '[]' and out is not null)) and (note like 'deploying:%' or note like 'reverting:%') and (tries = 0 or not exists (select 1 from events
+      where type in ('queue.resume', 'queue.skip-deploy', 'batch.started') and ${BY_TYPE} and seq > coalesce((select max(seq) from events where ref = cast(b.id as text) and type = 'batch.trouble'), 0))) order by id`);
   }
 
-  /** Opens the queue again. A batch that stopped after its push goes on from the step it stopped at. */
+  /** Landing goes on, and with it all that stopped after its push. */
+  private goOn(): void {
+    this.stopped.forEach((b) => this.store.run("update batches set tries = 0 where id = ?", b.id));
+    lift(this.store);
+  }
+
+  /** Opens the queue again. What stopped after its push goes on from the step it stopped at, one batch after another. */
   resume(by = "owner"): void {
     this.tool("resume", "queue", () => {
-      const stuck = this.unfinished, undo: Undo | null = stuck && isUndo(stuck) ? JSON.parse(this.store.setting(`undo.${stuck.id}`) ?? "null") : null;
-      // It may be half done, so it is not dropped here: it goes on by the owner's word or once nothing stands against it.
-      const no = undo?.by === "orchestrator" && !ownersWord(by) ? this.notAlone(undo.task, undo.powers ?? ["undo-live"]) : null;
-      if (no !== null) throw new Refused([`landing stopped while you took ${undo!.task} out, and that may not go on by your word now: ${no}. Ask the owner to resume it`]);
-      lift(this.store);
-      if (!stuck) return;
-      this.store.run("update batches set tries = 0 where id = ?", stuck.id);
-      this.step(stuck.id, stuck.note.split(":")[0]);
+      for (const { undo } of this.stoppedUndos) {
+        // It may be half done, so it is not dropped here: it goes on by the owner's word or once nothing stands against it.
+        const no = undo.by === "orchestrator" && !ownersWord(by) ? this.notAlone(undo.task, undo.powers ?? ["undo-live"]) : null;
+        if (no !== null) throw new Refused([`landing stopped while you took ${undo.task} out, and that may not go on by your word now: ${no}. Ask the owner to resume it`]);
+      }
+      this.goOn();
     });
   }
 
   /** Whether landing stopped on something that passes by itself, and why it may not go on unasked. */
   get passes(): ReturnType<typeof mayPass> {
-    return mayPass(this.store, this.unfinished !== undefined);
+    return mayPass(this.store, this.stopped.length > 0);
   }
 
   /** Opens the queue again after a fault that is known to pass by itself, once for each cause until something lands or six hours pass. */
@@ -1151,7 +1281,9 @@ export class Queue {
 
   async unfreeze(): Promise<void> {
     if (this.frozen === null) throw new Refused(["deploys are not frozen"]);
-    const head = await this.repo.fetchMain();
+    let head: string, waits: string | null;
+    // What lands while main is read is owed as well, so then it is read again.
+    do (waits = this.store.setting("deploy.waiting"), head = await this.repo.fetchMain()); while (this.store.setting("deploy.waiting") !== waits);
     this.tool("unfreeze", "deploys", () => {
       const { owed } = this;
       if (this.store.one(`select 1 from batches where state in ${LIVE}`)) throw new Refused(["a batch is moving: try again when it has finished"]);
@@ -1161,11 +1293,12 @@ export class Queue {
     });
   }
 
-  /** Skips a deploy that will not go through, leaving the code landed. */
+  /** Skips a deploy that will not go through, leaving the code landed. It is live once the next deploy of the same surfaces is. */
   skipDeploy(batch: number): void {
     this.tool("skip-deploy", String(batch), () => {
-      if (this.store.run("update batches set state = 'done', note = 'its deploy was skipped' where id = ? and state = 'failed' and note like 'deploying:%'", batch) === 0) throw new Refused([`batch ${batch} is not stopped at its deploy`]);
-      lift(this.store);
+      if (this.store.one("select 1 from batches where id = ? and state = 'failed' and note like 'deploying:%'", batch) === undefined) throw new Refused([`batch ${batch} is not stopped at its deploy`]);
+      this.later(batch, "its deploy was skipped");
+      this.goOn();
     });
   }
 
@@ -1175,14 +1308,16 @@ export class Queue {
       const row = this.store.one("select * from batches where id = ? and state in ('done','failed') and head is not null", batch);
       if (!row) throw new Refused([`batch ${batch} has not landed`]);
       if (isUndo(row)) throw new Refused([`batch ${batch} is an undo, so there is no change in it to roll back: to have ${list(row.out).at(-1)} live again, send it back or land it again`]);
-      this.step(batch, "reverting", why || "rolled back by hand");
+      this.takeBack(batch, why || "rolled back by hand");
     });
   }
 
-  /** Why landing stopped by itself, or null when it goes on or someone paused it on purpose. */
-  get stop(): Readonly<{ batch: number; state: string; why: string; landed: boolean; tries: number; more: string }> | null {
+  /** Why landing stopped by itself, or null when it goes on or someone paused it on purpose. `over` says that the batch got past that
+      meanwhile, as when its deploy went out with an undo. */
+  get stop(): Readonly<{ batch: number; state: string; why: string; landed: boolean; over: boolean; tries: number; more: string }> | null {
     const fault = pauseOf(this.store)?.fault ?? null;
-    return fault && { ...fault, why: STOPS[fault.state], landed: ["deploying", "reverting"].includes(fault.state), tries: TRIES };
+    const landed = fault !== null && ["deploying", "reverting"].includes(fault.state);
+    return fault && { ...fault, why: STOPS[fault.state], landed, over: landed && !this.stopped.some((b) => b.id === fault.batch), tries: TRIES };
   }
 
   /** The project's guards that cannot run, each with why. What they look for goes unread until they are mended. */
@@ -1230,7 +1365,7 @@ export class Queue {
       ...(paused === null ? [] : [{ ref: "queue", what: `The queue is paused: ${paused}`, action: "resume, or skip the deploy", last: lastOf(this.store, "queue", ["queue.pause", "queue.paused"]), how: this.standstill() }]),
       ...(red.length === 0 ? [] : [{ ref: "main", what: `Main already fails: ${red.join(", ")}`, action: "start a repair task", how: { class: "look" as const, next: "quick_change to repair it, unless one is at work" } }]),
       ...this.broken.map((b) => ({ ref: "main", what: `A guard cannot run, so what it looks for goes unread: ${b}`, action: "start a repair task", how: { class: "look" as const, next: "quick_change to repair it, unless one is at work" } })),
-      ...this.store.all("select id, note from batches where note like 'its slow checks never finished%' order by id desc limit 3").map((b) => ({ ref: "main", what: `Batch ${b.id} landed, but ${b.note}`, action: "run them again", how: { class: "look" as const, next: "run_test for what never finished" } })),
+      ...this.store.all("select id, coalesce(proof, note) note from batches where coalesce(proof, note) like 'its slow checks never finished%' order by id desc limit 3").map((b) => ({ ref: "main", what: `Batch ${b.id} landed, but ${b.note}`, action: "run them again", how: { class: "look" as const, next: "run_test for what never finished" } })),
       ...this.gaveWay().map(({ task, on }) => ({ task, gone: on.filter((n) => this.fate(n) === "gone") })).filter((g) => g.gone.length > 0).map((g) => ({ ref: g.task, what: `It has no change of its own, because its work is in ${g.gone.join(" and ")}, which is not going to land`, action: `put ${g.gone.join(" and ")} back in line, or send this one back to have it built`, how: this.gaveWayTo(g.task, g.gone[0]) })),
       ...this.store.all("select * from cars where state = 'held' order by rowid").map((c) => ({ ref: c.task, what: c.note, action: "release or remove", how: this.heldBy(c.task) })),
       ...this.store.all("select * from cars where state = 'ejected' and ejects > ? order by rowid", EJECTS).map((c) => ({ ref: c.task, what: `sent back ${c.ejects} times: ${tail(c.note, 3)}`, action: "send back with advice, or remove", how: { class: "look" as const, next: "evidence, then send_back with advice, or remove_change with the reason" } })),
@@ -1259,6 +1394,9 @@ const redWords = (r: Checked): string => {
 };
 
 const neverNote = (why: string): string => `it never lands: ${why}`;
+
+/** Each commit once, in the order they stand in. */
+const shasOf = (commits: readonly Readonly<{ landed: string }>[]): string[] => [...new Set(commits.map((c) => c.landed))];
 
 /** An undo is a batch with no changes of its own that names what it takes out. */
 const isUndo = (batch: Row): boolean => batch.cars === "[]" && batch.out !== null;

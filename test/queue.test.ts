@@ -992,6 +992,35 @@ test("a long answer of git is kept whole, so the first files of a large repo are
   rmSync(dir, { recursive: true });
 });
 
+test("each function is known by the one file on main that defines it, in whatever language, and what several define by none", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "defines-")), files: Record<string, string> = {
+    "src/loaf.ts": "export async function bakeLoaf(kind: string) {\n  const rise = async () => {};\n}\nexport const OVEN_HEAT = 220;\nexport class Oven {\n  private async heatUp(to: number): Promise<void> {\n    if (to > 1) {\n    }\n  }\n}\n",
+    "ui/till.vue": "<script>\nexport default {\n  methods: {\n    async payNow(card) {\n      askBank(card, () => {\n      });\n    },\n  },\n};\n</script>\n",
+    "jobs/count.py": "class Till:\n    def count_coins(self):\n        pass\n", "jobs/run.go": "func (o *Oven) TurnOff() error {\n}\n", "db/1.sql": "CREATE OR REPLACE FUNCTION bread_total(a int) RETURNS int\n",
+    "a.js": "function twice() {}\n", "b.js": "function twice() {}\n", "test/loaf.test.ts": "function bakeLoaf() {}\nfunction onlyInTests() {}\n",
+  }, git = (...args: string[]): string => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  for (const [f, text] of Object.entries(files)) mkdirSync(join(dir, f, ".."), { recursive: true }), writeFileSync(join(dir, f), text);
+  git("init", "-q"), git("add", "."), git("-c", "user.name=a", "-c", "user.email=a@localhost", "commit", "-qm", "m"), git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const repo = new Repo({ repo: dir, work: join(dir, "work"), remote: "origin", main: "main" } as unknown as ConstructorParameters<typeof Repo>[0]), all = await repo.definesMain();
+  assert.deepEqual(Object.fromEntries(all), { bakeLoaf: "src/loaf.ts", rise: "src/loaf.ts", OVEN_HEAT: "src/loaf.ts", Oven: "src/loaf.ts", heatUp: "src/loaf.ts", payNow: "ui/till.vue", Till: "jobs/count.py", count_coins: "jobs/count.py", TurnOff: "jobs/run.go", bread_total: "db/1.sql", onlyInTests: "test/loaf.test.ts" });
+  assert.equal(await repo.definesMain(), all, "it is read once for each main");
+  // What the owner set for their own searches changes nothing, a sentence or a call defines nothing, and the map is the same one while only what is inside has changed.
+  const put = (file: string, text: string) => (writeFileSync(join(dir, file), text), git("add", "."), git("-c", "user.name=a", "-c", "user.email=a@localhost", "commit", "-qm", "m"), git("update-ref", "refs/remotes/origin/main", "HEAD"));
+  git("config", "grep.lineNumber", "true"), git("config", "grep.column", "true"), git("config", "color.ui", "always"), git("config", "color.grep", "always");
+  put("README.MD", "function toldOnly() is what the text speaks of.\n"), put("src/sum.ts", "{\n  const total = (1 + 2) * 3;\n  each(list, function () {\n  });\n}\n"), put("db/2.sql", "create table t (\n  type text not null\n);\n");
+  assert.equal(await repo.definesMain(), all);
+  put("src/new.ts", "export type Crumb = string;\n");
+  assert.deepEqual([...(await repo.definesMain())].filter(([n]) => !all.has(n)), [["Crumb", "src/new.ts"]]);
+  // When git cannot look, the last map counts, and it is asked again after a while and not at once.
+  const last = await repo.definesMain(), inside = repo as unknown as { raw: (...given: unknown[]) => Promise<object>; defined: { again: number } }, { raw } = inside;
+  let looked = 0;
+  put("src/newer.ts", "export type Flour = string;\n"), (inside.raw = async (...given) => ((given[1] as string[])[0] === "grep" ? ((looked += 1), { code: 128, out: "no room", stdout: "" }) : raw.apply(repo, given)));
+  assert.deepEqual([await repo.definesMain() === last, await repo.definesMain() === last, looked], [true, true, 1]);
+  (inside.raw = raw), (inside.defined.again = 0);
+  assert.equal((await repo.definesMain()).get("Flour"), "src/newer.ts");
+  rmSync(dir, { recursive: true });
+});
+
 test("only a change to what a screen loads asks for a look, and a test beside it does not", async (t) => {
   const r = rig(t, () => ({ preview: { run: "node x PORT", paths: ["ui/**"] } }), { "x.txt": "0" }, {});
   const { engine, store } = r.boot();

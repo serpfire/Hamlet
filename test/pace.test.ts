@@ -40,6 +40,16 @@ test("the line goes up a step only when work waited and runs near it stay quick,
   assert.equal(lineNow(store, 1), 1.1);
 });
 
+test("the runs are read no more often for many commands than for one, since the line is looked at four times a minute", () => {
+  const { store, run } = machine(), { all } = store;
+  run(10, 0.4);
+  for (let i = 0; i < 30; i += 1) store.event("zone.ran", "service", { what: `npm run part${i}`, width: 8, landing: false, waited: 0, ms: 60_000, spoiled: false });
+  let reads = 0;
+  store.all = ((sql: string, ...more: never[]) => ((reads += sql.includes("zone.ran") ? 1 : 0), all.call(store, sql, ...more))) as typeof all;
+  tune(store, 1);
+  assert.ok(reads > 0 && reads <= 2, `${reads} times`);
+});
+
 test("with nothing waiting the line stays, and slow or spoiled runs bring it down", () => {
   const idle = machine();
   idle.run(10, 0.4);

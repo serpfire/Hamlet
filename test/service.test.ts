@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { WorkerCall } from "../src/ports.ts";
+import { ask } from "../src/requests.ts";
 
 test("a builder's question reaches the orchestrator at once, and the answer reaches it in the same turn and stays out of the owner's chat", async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "service-")));
@@ -85,6 +86,10 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   const said = [await reviewing(), (mark("started"), await reviewing()), (mark("done"), await reviewing())];
   assert.deepEqual(said, [0, 1, 0]);
 
+  // All tasks there ever were are in this answer, so of a finished one it holds no more than the lists show.
+  const [over] = ((await (await fetch(`${door.origin}/api/state`, { headers: { cookie } })).json()) as { tasks: Record<string, unknown>[]; cars: unknown[] }).tasks;
+  assert.deepEqual([over.state, over.car, over.said, "files" in over, "note" in over], ["done", "landed", null, false, false]);
+
   // Of the updates with no news only the newest shows, and it goes once there is news.
   const notes = async (): Promise<string[]> => ((await (await fetch(`${door.origin}/api/chat?before=999999`, { headers: { cookie } })).json()) as typeof page).lines.filter((l) => l.note).map((l) => l.text);
   const before = await notes();
@@ -153,6 +158,22 @@ test("a builder's question reaches the orchestrator at once, and the answer reac
   await post({ text: "And now?", on });
   await until(() => lines.length === then + 3);
   assert.match(lines.at(-1)!, /no longer on the page[\s\S]*> #\d+ Take back: Louder bells\n\nAnd now\?$/);
+
+  // What the orchestrator asked the owner to do stands on the page until the owner answers its card. Another line leaves that to the orchestrator, which is reminded of it.
+  const idle = () => until(() => store.one("select 1 from effects where kind = 'chat' and state != 'done'") === undefined);
+  const asked = async () => ((await (await fetch(`${door.origin}/api/state`, { headers: { cookie } })).json()) as { needs: { request?: number }[] }).needs.flatMap((n) => n.request ?? []);
+  await idle();
+  const step = ask(store, { what: "Sign in to the host", how: "The deploy needs it: run `host login`." });
+  assert.deepEqual([await asked(), (await page2()).at(-1)!.seq, (await page2()).at(-1)!.text], [[step], step, "**Sign in to the host**\n\nThe deploy needs it: run `host login`."]);
+  await post({ text: "What is slow?" }), await idle();
+  assert.match(lines.at(-1)!, /still stand on [Tt]he owner's page: \d+ “Sign in to the host”[^\n]*\n\nWhat is slow\?$/);
+  await post({ from: "session", text: "I did it", request: step }), await idle();
+  assert.deepEqual(await asked(), [step], "a session's word takes no card away");
+  await post({ text: "> Sign in to the host\n\nDone.", request: step });
+  assert.deepEqual(await asked(), []);
+  await idle();
+  assert.ok(lines.at(-1)!.endsWith("> Sign in to the host\n\nDone.") && !lines.at(-1)!.includes("still stand"));
+  assert.ok(lines.at(-1)!.includes(`This answers your request ${step}, and its card is gone`), "or it would think that the card still stands");
 });
 
 test("a thumbs up is a yes only to the question it stands on", async () => {

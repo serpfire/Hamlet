@@ -38,6 +38,9 @@ create table if not exists findings (
 create table if not exists looks (
   task text not null, look integer not null, tree text not null, path text not null, size text not null, file text not null, problems text not null, blocks text not null, at integer not null);
 create table if not exists flakes (command text not null, tree text not null, at integer not null, primary key (command, tree));
+create table if not exists alikes (print text primary key, a text not null, b text not null, score real not null, close real, sure real not null, part real, at integer not null);
+create table if not exists shared (print text primary key, said text not null, at integer not null);
+create table if not exists meanings (print text primary key, numbers blob not null);
 create table if not exists reds (id integer primary key autoincrement, command text not null, tree text not null, output text not null, ms integer not null, at integer not null);
 create table if not exists cars (
   task text primary key references tasks(id), sha text not null, state text not null check (state in ('queued','held','batched','landed','ejected','removed','reverted')),
@@ -61,21 +64,35 @@ create table if not exists processes (pid integer primary key, started text not 
 create table if not exists settings (key text primary key, value text not null);
 create table if not exists wakes (id integer primary key autoincrement, at integer not null, why text not null, task text references tasks(id));
 create table if not exists yeses (task text not null references tasks(id), part text not null, path text not null, print text not null, by text not null, words text not null, at integer not null, primary key (task, part, path, print));
+create table if not exists requests (line integer primary key, what text not null, how text not null, task text references tasks(id), closed text);
 create index if not exists messages_to on messages (recipient, turn);
 create index if not exists events_of on events (ref, type, seq);
 create index if not exists events_by on events (type, seq) where seq > 0;
 `;
 
+/** Made once the columns below are there. Each line of the chat is looked up by effects_line, and only where a question says `queued >= 0`, which holds for
+    every effect: without that, SQLite would also take this index where other effects of the chat are listed, and give them in its order. */
+const LATER = `
+create index if not exists effects_line on effects (json_extract(data, '$.line')) where kind = 'chat' and queued >= 0;
+create index if not exists looks_of on looks (task, look, at);
+create index if not exists effects_left on effects (kind, state) where state != 'done' and queued >= 0;
+create index if not exists tasks_left on tasks (state) where state not in ('done', 'dropped') and attempt >= 0;
+`;
+
 /** Columns added since a table was first made. An older file gains them when it is opened. */
 const ADDED: readonly (readonly [table: string, column: string, type: string])[] = [
+  ["alikes", "close", "real"], ["alikes", "part", "real"],
   ["swarms", "hidden", "text"],
-  ["tasks", "source", "text"], ["batches", "surfaces", "text not null default '[]'"], ["batches", "out", "text"], ["effects", "queued", "integer not null default 0"], ["effects", "began", "integer"], ["effects", "ended", "integer"],
+  ["looks", "phone", "text"],
+  ["tasks", "source", "text"], ["batches", "surfaces", "text not null default '[]'"], ["batches", "out", "text"], ["batches", "why", "text"], ["batches", "proof", "text"], ["effects", "queued", "integer not null default 0"], ["effects", "began", "integer"], ["effects", "ended", "integer"],
   ["decisions", "stage", "text not null default 'owner'"], ["decisions", "touches", "text not null default '[]'"], ["decisions", "asks", "integer not null default 0"], ["decisions", "why", "text"], ["decisions", "checked", "text"], ["decisions", "effects", "text"], ["decisions", "part", "text"],
-  ["decisions", "covers", "text not null default '[]'"], ["decisions", "go", "text"], ["decisions", "closes", "text"], ["commits", "asks", "text"], ["commits", "print", "text"], ["commits", "core", "text"], ["yeses", "core", "text"], ["improvements", "owner", "integer not null default 0"], ["improvements", "said", "text"], ["improvements", "built", "text"], ["looks", "screen", "text"], ["memory", "replaced_by", "integer"], ["memory", "planner", "integer not null default 0"], ["memory", "tested", "text"], ["memory", "figures", "text"], ["findings", "short", "text"], ["findings", "taken", "text"], ["improvements", "rank", "integer not null default 0"], ["improvements", "part", "text"], ["wakes", "happens", "text"], ["wakes", "seq", "integer"], ["wakes", "gap", "integer"], ["wakes", "again", "integer not null default 0"], ["looks", "outside", "integer not null default 0"], ["effects", "outcome", "text"], ["effects", "tokens", "integer"], ["effects", "model", "text"],
+  ["decisions", "covers", "text not null default '[]'"], ["decisions", "go", "text"], ["decisions", "closes", "text"], ["commits", "asks", "text"], ["commits", "print", "text"], ["commits", "core", "text"], ["yeses", "core", "text"], ["changes", "promised", "integer"], ["improvements", "owner", "integer not null default 0"], ["improvements", "said", "text"], ["improvements", "built", "text"], ["looks", "screen", "text"], ["memory", "replaced_by", "integer"], ["memory", "planner", "integer not null default 0"], ["memory", "tested", "text"], ["memory", "figures", "text"], ["findings", "short", "text"], ["findings", "taken", "text"], ["findings", "before", "text"], ["improvements", "rank", "integer not null default 0"], ["improvements", "part", "text"], ["wakes", "happens", "text"], ["wakes", "seq", "integer"], ["wakes", "gap", "integer"], ["wakes", "again", "integer not null default 0"], ["looks", "outside", "integer not null default 0"], ["effects", "outcome", "text"], ["effects", "tokens", "integer"], ["effects", "model", "text"],
 ];
 
 /** Said in a query for all events of one type, this lets it use the index for that, events_by. It holds for every event. Without it SQLite would also take that index where events are looked for by type and part of a ref, which is a thousand times slower. */
 export const BY_TYPE = "seq > 0";
+/** The same for the few effects that are not done, for what is asked again and again: this and no other question takes effects_left. */
+export const LEFT = "state != 'done' and queued >= 0";
 
 export type Row = Record<string, any>;
 /** What only reads needs of a store. */
@@ -92,6 +109,7 @@ export class Store {
     this.db.exec(SCHEMA);
     this.db.exec(MACHINE);
     ADDED.filter(([t, c]) => !this.all(`pragma table_info(${t})`).some((x) => x.name === c)).forEach(([t, c, type]) => this.db.exec(`alter table ${t} add column ${c} ${type}`));
+    this.db.exec(LATER);
     // Links from before this table, each kind filled in once only, since a link may be taken away again: a task that was taken in as a
     // pull request says so in its source, and one that went up as one in its setting.
     const linked = this.one("select 1 from sqlite_master where type = 'table' and name = 'pulls'") !== undefined;
@@ -111,7 +129,7 @@ export class Store {
     return this.db.prepare(sql).get(...args) as Row | undefined;
   }
 
-  run(sql: string, ...args: (string | number | null)[]): number {
+  run(sql: string, ...args: (string | number | null | Uint8Array<ArrayBuffer>)[]): number {
     return Number(this.db.prepare(sql).run(...args).changes);
   }
 

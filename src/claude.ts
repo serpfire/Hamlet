@@ -51,17 +51,17 @@ function settings(cwd: string, readOnly: boolean, sites: readonly string[], page
 }
 
 export function claudeArgs(call: WorkerCall, resume: boolean, options: ClaudeOptions, context: Opened | null = null): string[] {
-  const review = call.mode === "review", github = options.github?.socket ?? null;
+  const review = call.mode === "review", github = call.bare ? null : options.github?.socket ?? null;
   const id = sessionId(call.attempt, call.part), sites = call.mode === "build" ? options.sites ?? [] : [], pages = review ? [] : options.sites ?? [], web = call.mode === "orchestrate" && pages.length > 0;
   const words = [...(github ? [GITHUB_WORDS] : []), ...(context ? [contextWords(web)] : []), ...(web ? [WEB_WORDS] : [])];
   return [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
     // No user or project settings: another harness's hooks must not run inside this one's workers.
     "--setting-sources", "", "--strict-mcp-config",
-    "--mcp-config", JSON.stringify({ mcpServers: review && !options.reviewTools ? {} : { harness: { type: "http", url: options.toolsUrl(call.attempt), timeout: TOOL_MS }, ...context?.servers } }),
+    "--mcp-config", JSON.stringify({ mcpServers: call.alone || call.bare || (review && !options.reviewTools) ? {} : { harness: { type: "http", url: options.toolsUrl(call.attempt), timeout: TOOL_MS }, ...context?.servers } }),
     "--settings", JSON.stringify(settings(call.cwd, call.mode !== "build", sites, pages, github, context !== null, web)),
     ...(words.length > 0 ? ["--append-system-prompt", words.join("\n\n")] : []),
-    "--tools", call.mode === "build" ? `Bash,Read,Edit,Write,Glob,Grep,TaskStop${sites.length > 0 ? ",WebFetch" : ""}` : `Bash,Read,Glob,Grep${web ? ",WebSearch" : ""}${web && !context ? ",WebFetch" : ""}`,
+    "--tools", call.bare ? "" : call.mode === "build" ? `Bash,Read,Edit,Write,Glob,Grep,TaskStop${sites.length > 0 ? ",WebFetch" : ""}` : `Bash,Read,Glob,Grep${web ? ",WebSearch" : ""}${web && !context ? ",WebFetch" : ""}`,
     ...(call.model ? ["--model", call.model] : []), ...(call.effort ?? options.effort ? ["--effort", (call.effort ?? options.effort)!] : []),
     ...(review ? ["--json-schema", JSON.stringify(call.schema)] : []),
     ...(resume ? ["--resume", id] : ["--session-id", id]),
@@ -86,7 +86,7 @@ export function claudeWorker(options: ClaudeOptions): Worker {
   const once = (call: WorkerCall, resume: boolean, signal: AbortSignal): Promise<WorkerReply & { missing: boolean }> =>
     new Promise((resolve, reject) => {
       // Its key opens the relay for as long as this process goes on.
-      const github = options.github?.open(call.attempt);
+      const github = call.bare ? undefined : options.github?.open(call.attempt);
       // Without it the orchestrator still works, so a fault here is told and stops no turn.
       let context: Opened | null = null;
       try {
@@ -97,7 +97,7 @@ export function claudeWorker(options: ClaudeOptions): Worker {
       const child = processes.start("claude", claudeArgs(call, resume, options, context), { cwd: call.cwd, env: { ...environment(call, options.env?.() ?? cleanEnv(), options.handedBackMs), ...github?.env }, stdio: ["pipe", "pipe", "pipe"] }, { what: call.about, ref: call.attempt, model: call.model ?? "claude" }) as ChildProcessWithoutNullStreams;
       let stderr = "";
       let reply: (WorkerReply & { missing: boolean }) | null = null;
-      let limited = false, ran: string | undefined;
+      let limited = false, ran: string | undefined, version: string | undefined;
       const stop = (): void => void processes.close(child.pid!).catch((error) => console.error("claude:", error));
       signal.addEventListener("abort", stop, { once: true });
       if (signal.aborted) stop();
@@ -127,7 +127,7 @@ export function claudeWorker(options: ClaudeOptions): Worker {
         if (again) clearTimeout(left);
         else if (reply !== null) linger();
         if (m.type === "system" && m.subtype === "init") {
-          (ran = m.model, call.save(m.session_id));
+          (ran = m.model, version = m.claude_code_version, call.save(m.session_id));
           for (const s of context ? m.mcp_servers ?? [] : []) if (s.status === "failed") console.error(`${s.name} did not start, so the orchestrator goes without it this turn`);
         }
         if (m.type === "assistant") {
@@ -149,7 +149,7 @@ export function claudeWorker(options: ClaudeOptions): Worker {
           const window = Math.max(0, ...Object.values(m.modelUsage ?? {}).map((x: any) => x.contextWindow ?? 0));
           if (window > 0) call.onContext?.(0, window);
           const text = m.structured_output !== undefined ? JSON.stringify(m.structured_output) : String(m.result ?? (m.errors ?? []).join("; "));
-          reply = { limited: limited && m.is_error === true, ok: m.is_error !== true, text, turns: m.num_turns ?? 0, tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0), fresh: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0), said: u.output_tokens ?? 0, ...(ran === undefined ? {} : { ran }), missing: /No conversation found/i.test(text) };
+          reply = { limited: limited && m.is_error === true, ok: m.is_error !== true, text, turns: m.num_turns ?? 0, tokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0), fresh: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0), said: u.output_tokens ?? 0, ...(ran === undefined ? {} : { ran }), ...(version === undefined ? {} : { version }), ...(call.effort ?? options.effort ? { effort: call.effort ?? options.effort } : {}), missing: /No conversation found/i.test(text) };
           // The turn is over: closing its input is what lets the process end. It stays open for a command that still runs.
           again = false;
           if (!waits()) done();

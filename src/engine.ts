@@ -9,7 +9,7 @@ import { aheadKey, focusFirst, NOTHING, placesOf } from "./order.ts";
 import { link, numbersIn } from "./pulls.ts";
 import { apartProblems, chainLengths, doneFiles, neverKey, unlocks, pathsOverlap, planProblems, type TaskPlan } from "./plan.ts";
 import { LEADS, OWNERS, PARTS } from "./rule.ts";
-import { Store, type Row } from "./store.ts";
+import { LEFT, Store, type Row } from "./store.ts";
 import type { How, Last } from "./stuck.ts";
 import { tuned, workPaused } from "./tuning.ts";
 import { isDue } from "./wakes.ts";
@@ -434,7 +434,7 @@ export class Engine {
   /** Providers no new work goes to now, each with why. One plan of a provider is used at a time, so after a switch the
       new plan's work waits for what is still going on the old one. */
   resting(): ReadonlyMap<string, string> {
-    const going = this.store.all("select key from effects where state = 'started'").flatMap((e) => [...(this.begunOn.get(e.key) ?? [])]);
+    const going = this.store.all(`select key from effects where state = 'started' and ${LEFT}`).flatMap((e) => [...(this.begunOn.get(e.key) ?? [])]);
     const why = (provider: string): string | null => {
       const plan = this.store.plan(provider), back = this.limited().get(provider);
       const left = going.filter(([p, on]) => p === provider && on !== plan).length;
@@ -531,6 +531,14 @@ export class Engine {
     this.schedule();
     if (task.state === "running") queueMicrotask(() => this.onMail(task.id));
     return id;
+  }
+
+  /** Tells a builder what it should know and has nothing to do about. One at work hears it now, any other with its next turn, if it gets
+      one: this never gives it one. */
+  tell(task: string, body: string): void {
+    const row = this.needTask(task);
+    this.post(row.swarm, "harness", task, "note", body, null);
+    if (row.state === "running") queueMicrotask(() => this.onMail(task));
   }
 
   /** A builder's question for the orchestrator. Its answer comes back as a reply to it, in this turn when the turn is still going. */

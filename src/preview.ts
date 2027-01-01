@@ -328,7 +328,7 @@ export class Previews {
     return show(this.engine, this.looks, task, about, questions);
   }
 
-  /** The owner's answer to one question. One that leaves the screen as it is only gets noted, since a message would call finished work back. */
+  /** The owner's answer to one question. One that leaves the screen as it is calls no finished work back: its agent hears of it at work or with its next turn. */
   private answer(task: string, a: any): void {
     const { store } = this.engine, q = Number.isSafeInteger(a?.n) ? tourOf(this.engine, task)?.items[a.n] : undefined;
     // The questions may have been replaced since this page was opened.

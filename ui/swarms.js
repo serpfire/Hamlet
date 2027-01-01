@@ -1,27 +1,34 @@
-// The swarms: a list to keep in hand on one side, and the one picked on the other. What is finished folds away, a swarm is
-// dismissed to clear the list and brought back at will, and deleting one says first what stops, what goes and what stays.
+// The Swarms view of the Work screen: a row for each swarm with a square for each of its changes, by where they stand, and when all of it is live. One that is opened shows its whole map and what can be
+// done with it. What is finished folds away, a swarm is dismissed to clear the list and brought back at will, and deleting one says first what stops, what goes and what stays.
 import { computed, inject, ref } from "/vue.js";
+import { showOnly } from "/board.js";
 import { SwarmGraph } from "/graph.js";
 import { Go } from "/links.js";
-import { Act, between, short, Tag } from "/parts.js";
-import { settledIn, shown, sorted, swarmWhen, tally } from "/standing.js";
+import { agents } from "/now.js";
+import { Act, by, short, Tag } from "/parts.js";
+import { settledIn, shown, sorted, stopped, swarmWhen, tally } from "/standing.js";
 
 const some = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-/** Where a swarm stands, in a few words. */
-const words = (n) => [[n.failed, "need help", "needs help"], [n.working, "being built"], [n.open, "to start"], [n.landing, "landing now"], [n.line, "still to land"], [n.live, "live"], [n.other, "built, not in line"]]
-  .filter(([x]) => x > 0).map(([x, many, one]) => `${x} ${x === 1 && one ? one : many}`).join(", ") || "All its tasks were dropped";
-
-const Bar = { props: ["n"], setup: () => ({ words }), template: `<div class="bar" role="img" :aria-label="words(n)"><i class="d" :style="{ flex: n.live }"></i><i class="b" :style="{ flex: n.landing + n.line + n.other }"></i><i class="r" :style="{ flex: n.working }"></i><i class="f" :style="{ flex: n.failed }"></i><i :style="{ flex: n.open }"></i></div>` };
+/** The four places a change can be in, as columns. */
+const STAGES = [["Waiting", "s-wait", (n) => n.open], ["Building", "s-go", (n) => n.working + n.failed], ["Landing", "s-land", (n) => n.landing + n.line + n.other], ["Live", "s-live", (n) => n.live]];
+const MOST = 24;
+/** One square for each change, or their number when they are too many to look at. */
+const Squares = { props: ["n", "look", "name"], setup: () => ({ MOST }), template: `<div class="s-stage"><span class="s-name">{{ name }}</span><span v-if="n && n <= MOST" class="s-squares" :class="look" aria-hidden="true"><i v-for="x in n" :key="x"></i></span><strong v-else-if="n" aria-hidden="true">{{ n }}</strong><span class="unseen">{{ n || "none" }}</span></div>` };
 
 const SwarmRow = {
-  components: { Act, Bar },
-  props: ["w", "now"],
+  components: { Squares },
+  props: ["w", "open"],
+  emits: ["turn"],
   setup(props) {
-    const s = inject("hub").state;
-    return { words, soon: computed(() => { const x = swarmWhen(props.w.id, s.value); return x === null || x.early === null ? "" : `${x.count === 1 ? "1 goes live" : `${x.count} go live`} ${between(x.early, x.late)}`; }) };
+    const s = inject("hub").state, mine = computed(() => s.value.tasks.filter((t) => t.swarm === props.w.id));
+    return { s, STAGES,
+      look: computed(() => agents.value?.hands.filter((h) => h.asks === "screen" && mine.value.some((t) => t.id === h.task)).length ?? 0), stops: computed(() => stopped(mine.value, s.value.needs)), held: computed(() => s.value.cars.filter((c) => c.state === "held" && c.task.startsWith(`${props.w.id}/`)).length),
+      // Only when nothing is left that has no place in line is there a time for all of it.
+      ends: computed(() => { const n = props.w.n, x = swarmWhen(props.w.id, s.value); return n.live === n.all && n.all > 0 ? "All live" : x?.late && x.count === n.all - n.live ? `All live ${by(x.early, x.late)}` : props.w.state === "paused" ? "Paused" : "No date yet"; }) };
   },
-  template: `<li class="swarm-row" :class="{ now }"><a :href="'#swarms/' + w.id" :aria-current="now ? 'page' : null"><span class="goal">{{ w.goal }}</span><Bar v-if="w.state !== 'done'" :n="w.n" /><span class="mute">{{ words(w.n) }}</span><span v-if="soon" class="soon">{{ soon }}</span></a>
-      <Act v-if="w.hidden" label="Bring back" tool="restore_swarm" :args="{ swarm: w.id }" /><Act v-else-if="w.state !== 'running'" label="Dismiss" tool="dismiss_swarm" :args="{ swarm: w.id }" /></li>`,
+  template: `<li class="s-row" :class="{ open }"><div class="s-head" @click="$emit('turn')"><h3><button type="button" :aria-expanded="open" @click.stop="$emit('turn')">{{ w.goal }}</button></h3><Squares v-for="[name, look, of] in STAGES" :key="name" :name="name" :look="look" :n="of(w.n)" /><p class="s-ends">{{ ends }}</p>
+        <p v-if="look || stops[0] || stops[1] || held || s.focus === w.id" class="s-says"><strong v-if="s.focus === w.id">Goes first</strong><span v-if="look" class="warn">{{ look }} {{ look === 1 ? "needs" : "need" }} your look</span><span v-if="stops[0]" class="bad">{{ stops[0] }} stopped, and {{ stops[0] === 1 ? "needs" : "need" }} you</span><span v-if="stops[1]" class="bad">{{ stops[1] }} stopped, and Hamlet is on it</span><span v-if="held">{{ held }} held</span></p></div>
+      <slot v-if="open" /></li>`,
 };
 
 /** Asks once before a swarm is deleted, in the numbers of that swarm. */
@@ -42,7 +49,7 @@ const Delete = {
       busy.value = true;
       const done = await hub.act("delete_swarm", { swarm: props.w.id }, "Delete");
       busy.value = false;
-      if (done) (box.value?.close(), (location.hash = "swarms"));
+      if (done) (box.value?.close(), (location.hash = "work/swarms"));
     };
     return { box, busy, goes, stays, go, some, outside: (e) => e.target === box.value && box.value.close() };
   },
@@ -55,57 +62,52 @@ const Delete = {
 };
 
 const One = {
-  components: { Act, Bar, Delete, Go, SwarmGraph, Tag },
+  components: { Act, Delete, Go, SwarmGraph, Tag },
   props: ["swarm"],
   setup(props) {
     const hub = inject("hub"), s = hub.state, all = ref(true);
     const tasks = computed(() => s.value.tasks.filter((t) => t.swarm === props.swarm.id && t.state !== "dropped").map((t) => ({ ...t, show: shown(t, s.value) })));
     const ids = computed(() => new Set(tasks.value.map((t) => t.id)));
     return {
-      hub, s, all, tasks, words, short, n: computed(() => tally(props.swarm, s.value)),
+      hub, s, all, tasks, short, showOnly, n: computed(() => tally(props.swarm, s.value)),
       nodes: computed(() => (all.value ? tasks.value : tasks.value.filter((t) => t.show !== "landed" || tasks.value.every((x) => x.show === "landed")))),
       spent: computed(() => s.value.spend.filter((x) => ids.value.has(x.task)).reduce((sum, x) => sum + x.tokens, 0)),
-      soon: computed(() => { const x = swarmWhen(props.swarm.id, s.value); return x === null || x.early === null ? null : { ...x, words: between(x.early, x.late) }; }),
-      moving: computed(() => tasks.value.filter((t) => ["running", "checking", "waiting", "failed"].includes(t.state))),
-      ready: computed(() => tasks.value.filter((t) => t.show === "open")),
     };
   },
-  template: `<section>
-        <a href="#swarms" class="all-swarms">All swarms</a>
-        <h1 :class="{ story: swarm.goal.length > 90 }">{{ swarm.goal }}</h1>
-        <p v-if="swarm.hidden === 'deleted'" class="warn">You deleted this swarm. What went live and what you decided are kept.</p>
-        <div v-else class="row"><Act v-if="s.focus === swarm.id" label="Lift the focus" tool="lift_focus" :args="{}" main /><Act v-else-if="swarm.state !== 'done'" label="Focus on this" tool="focus" :args="{ swarm: swarm.id }" /><Act v-if="swarm.state === 'running'" label="Pause" tool="pause_swarm" :args="{ swarm: swarm.id }" /><Act v-if="swarm.state === 'paused'" :label="n.all > n.open ? 'Resume' : 'Start it'" tool="resume_swarm" :args="{ swarm: swarm.id }" main />
-          <Act v-if="swarm.hidden" label="Bring back" tool="restore_swarm" :args="{ swarm: swarm.id }" /><Act v-else-if="swarm.state !== 'running'" label="Dismiss" tool="dismiss_swarm" :args="{ swarm: swarm.id }" /><Delete :w="swarm" :n="n" /></div>
-        <Bar :n="n" />
-        <p class="mute">{{ words(n) }} · {{ short(spent) }} tokens<template v-if="swarm.state === 'paused'"> · Paused: nothing new starts</template></p><p v-if="soon" class="when"><strong>{{ soon.count === 1 ? "The one change" : "The " + soon.count + " changes" }} in line: likely live {{ soon.words }}</strong><a href="#queue">See the line</a></p><p v-if="s.crowded && n.open">New tasks wait: {{ s.crowded }}.</p><p v-if="s.focus && s.focus !== swarm.id && swarm.state !== 'done'">The focus is on another swarm, so this one waits.</p>
-      </section>
-      <section v-if="tasks.length > 1"><div class="head"><h2>Dependency graph</h2><label class="tick"><input type="checkbox" v-model="all" />Show landed tasks</label></div>
-        <SwarmGraph :nodes="nodes" :edges="s.deps" @open="hub.openTask($event)" />
-        <p class="mute">A green check means a task is built and reviewed. Arrows run from a task to the ones that need it. The thick line is the longest chain left, which decides how soon the swarm can finish.</p></section>
-      <section v-else-if="tasks.length"><h2>Its one task</h2><ul class="list"><li><div class="row"><Tag :state="tasks[0].show" /><Go :to="{ kind: 'task', id: tasks[0].id }">{{ tasks[0].title }}</Go></div></li></ul></section>
-      <div v-if="tasks.length > 1 && swarm.state !== 'done'" class="two">
-        <section><h2>Moving now</h2><p v-if="!moving.length" class="empty">Nothing is being built.</p><ul class="list"><li v-for="t in moving" :key="t.id"><div class="row"><Tag :state="t.show" /><Go :to="{ kind: 'task', id: t.id }">{{ t.title }}</Go></div><span class="mute">{{ t.provider }}, attempt {{ t.attempt }}, turn {{ t.turns }}</span></li></ul></section>
-        <section><h2>Ready to start</h2><p v-if="!ready.length" class="empty">Nothing is waiting for a free slot.</p><ul class="list"><li v-for="t in ready" :key="t.id"><Go :to="{ kind: 'task', id: t.id }">{{ t.title }}</Go></li></ul></section>
-      </div>`,
+  template: `<div class="s-one"><p v-if="swarm.hidden === 'deleted'" class="warn">You deleted this swarm. What went live and what you decided are kept.</p>
+        <div v-else class="row"><Act v-if="s.focus === swarm.id" label="Stop doing this first" tool="lift_focus" :args="{}" main /><Act v-else-if="swarm.state !== 'done'" label="Do this first" tool="focus" :args="{ swarm: swarm.id }" /><Act v-if="swarm.state === 'running'" label="Pause" tool="pause_swarm" :args="{ swarm: swarm.id }" /><Act v-if="swarm.state === 'paused'" :label="n.all > n.open ? 'Resume' : 'Start it'" tool="resume_swarm" :args="{ swarm: swarm.id }" main />
+          <button v-if="!swarm.hidden && swarm.state !== 'done'" type="button" @click="showOnly(swarm.id)">Show on the board</button><Act v-if="swarm.hidden" label="Bring back" tool="restore_swarm" :args="{ swarm: swarm.id }" /><Act v-else-if="swarm.state !== 'running'" label="Dismiss" tool="dismiss_swarm" :args="{ swarm: swarm.id }" /><Delete :w="swarm" :n="n" /><label v-if="tasks.length > 1 && n.live && n.live < n.all" class="tick"><input type="checkbox" v-model="all" />Show what is live</label><span class="mute s-spent">{{ short(spent) }} tokens</span></div>
+        <p v-if="s.crowded && n.open">New changes wait: {{ s.crowded }}.</p><p v-if="s.focus && s.focus !== swarm.id && swarm.state !== 'done'">Another swarm goes first, so this one waits.</p>
+        <template v-if="tasks.length > 1"><SwarmGraph :nodes="nodes" :edges="s.deps" @open="hub.openTask($event, 'about')" /><p v-if="swarm.state !== 'done'" class="mute">The thick line is the longest way left. It decides how soon the swarm is done.</p></template>
+        <p v-else-if="tasks.length"><Tag :state="tasks[0].show" /> <Go :to="{ kind: 'task', id: tasks[0].id }" tab="about">{{ tasks[0].title }}</Go></p><p v-else class="mute">All its changes were dropped.</p></div>`,
+};
+
+/** Which one is open when the address names none: the first, until somebody closes it. */
+const closed = ref(false);
+const Rows = {
+  components: { One, SwarmRow },
+  props: ["list", "now"],
+  setup: () => ({ turn: (w, open) => { closed.value = open; location.hash = open ? "work/swarms" : `work/swarms/${encodeURIComponent(w.id)}`; } }),
+  template: `<ul class="s-rows"><SwarmRow v-for="w in list" :key="w.id" :w="w" :open="w.id === now" @turn="turn(w, w.id === now)"><One :swarm="w" /></SwarmRow></ul>`,
 };
 
 export const Swarms = {
-  components: { Act, One, SwarmRow },
+  components: { Act, Rows },
   setup() {
     const hub = inject("hub"), s = hub.state, find = ref("");
     const lists = computed(() => sorted(s.value, find.value)), every = computed(() => sorted(s.value));
-    const swarm = computed(() => s.value.swarms.find((w) => w.id === hub.route.part) ?? every.value.running[0] ?? every.value.paused[0] ?? every.value.finished[0]);
-    return { hub, s, find, lists, swarm, live: computed(() => every.value.finished.filter((w) => settledIn(w.n)).length), any: computed(() => Object.values(lists.value).some((l) => l.length)) };
+    const now = computed(() => hub.route.part || (closed.value ? null : (every.value.running[0] ?? every.value.paused[0])?.id ?? null));
+    // One that was deleted is on no list, and links to it are still about.
+    const gone = computed(() => s.value.swarms.filter((w) => w.id === hub.route.part && w.hidden === "deleted").map((w) => ({ ...w, n: tally(w, s.value) })));
+    return { hub, s, find, lists, now, gone, live: computed(() => every.value.finished.filter((w) => settledIn(w.n)).length), any: computed(() => Object.values(lists.value).some((l) => l.length)), has: (list) => list.some((w) => w.id === hub.route.part) };
   },
-  template: `<p v-if="!s.swarms.length" class="empty">No swarms yet. Tell Hamlet what you want under Chat, and it plans one.</p>
-    <div v-else class="swarms" :class="{ picked: hub.route.part }"><aside aria-label="Swarms">
-        <input v-model="find" type="search" aria-label="Find a swarm" placeholder="Find a swarm by its words" />
-        <p v-if="!any" class="empty">{{ find ? "No swarm has these words." : "Nothing is on the list." }}</p>
-        <section v-if="lists.running.length"><h2>In progress <span class="mute">{{ lists.running.length }}</span></h2><ul><SwarmRow v-for="w in lists.running" :key="w.id" :w="w" :now="w.id === swarm?.id" /></ul></section>
-        <section v-if="lists.paused.length"><h2>Paused <span class="mute">{{ lists.paused.length }}</span></h2><ul><SwarmRow v-for="w in lists.paused" :key="w.id" :w="w" :now="w.id === swarm?.id" /></ul></section>
-        <details v-if="lists.finished.length" :open="find !== ''"><summary>Finished <span class="mute">{{ lists.finished.length }}</span></summary>
-          <div v-if="live && !find" class="row"><Act :label="'Dismiss the ' + live + ' with nothing left to land'" tool="dismiss_finished" :args="{}" /></div>
-          <ul><SwarmRow v-for="w in lists.finished" :key="w.id" :w="w" :now="w.id === swarm?.id" /></ul></details>
-        <details v-if="lists.dismissed.length" :open="find !== ''"><summary>Dismissed <span class="mute">{{ lists.dismissed.length }}</span></summary><ul><SwarmRow v-for="w in lists.dismissed" :key="w.id" :w="w" :now="w.id === swarm?.id" /></ul></details>
-      </aside><div v-if="swarm" class="one"><One :key="swarm.id" :swarm="swarm" /></div></div>`,
+  template: `<p v-if="!s.swarms.length" class="empty">No swarms yet. Tell Hamlet what you want in the chat, and it plans one.</p>
+    <div v-else class="s-all"><input v-if="s.swarms.length > 5" v-model="find" type="search" aria-label="Find a swarm" placeholder="Find a swarm by its words" />
+      <p v-if="!any" class="empty">{{ find ? "No swarm has these words." : "Nothing is on the list." }}</p>
+      <Rows v-if="gone.length" :list="gone" :now="now" />
+      <section v-if="lists.running.length"><h2>In progress</h2><Rows :list="lists.running" :now="now" /></section>
+      <section v-if="lists.paused.length"><h2>Paused</h2><Rows :list="lists.paused" :now="now" /></section>
+      <details v-if="lists.finished.length" :open="find !== '' || has(lists.finished)"><summary>Finished <span class="mute">{{ lists.finished.length }}</span></summary>
+        <div v-if="live && !find" class="row"><Act :label="'Dismiss the ' + live + ' with nothing left to land'" tool="dismiss_finished" :args="{}" /></div><Rows :list="lists.finished" :now="now" /></details>
+      <details v-if="lists.dismissed.length" :open="find !== '' || has(lists.dismissed)"><summary>Dismissed <span class="mute">{{ lists.dismissed.length }}</span></summary><Rows :list="lists.dismissed" :now="now" /></details></div>`,
 };

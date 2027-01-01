@@ -50,14 +50,15 @@ test("a session has a key to GitHub's relay of its own, which ends with it", asy
 
 test("a session says which model ran, what it used afresh, and whether the plan can be charged past its limits", async () => {
   const dir = mkdtempSync(join(tmpdir(), "claude-"));
-  const lines = [{ type: "system", subtype: "init", session_id: "x", model: "claude-fable-9" }, ...[{ overageStatus: "rejected", isUsingOverage: false }, { overageStatus: "allowed" }, { overageStatus: "rejected", isUsingOverage: true }, {}].map((more) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", ...more } })),
+  const lines = [{ type: "system", subtype: "init", session_id: "x", model: "claude-fable-9", claude_code_version: "2.1.94" }, ...[{ overageStatus: "rejected", isUsingOverage: false }, { overageStatus: "allowed" }, { overageStatus: "rejected", isUsingOverage: true }, {}].map((more) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", ...more } })),
     { type: "result", is_error: false, result: "ok", num_turns: 1, usage: { input_tokens: 1, cache_creation_input_tokens: 20, cache_read_input_tokens: 300, output_tokens: 4000 } }];
   writeFileSync(join(dir, "claude"), `#!${process.execPath}\nfor (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l));\n`);
   chmodSync(join(dir, "claude"), 0o755);
   try {
-    const worker = claudeWorker({ env: () => ({ PATH: `${dir}:${process.env.PATH}` }), lingerMs: 300, toolsUrl: () => "http://127.0.0.1:1" }), extra: unknown[] = [];
+    const worker = claudeWorker({ effort: "high", env: () => ({ PATH: `${dir}:${process.env.PATH}` }), lingerMs: 300, toolsUrl: () => "http://127.0.0.1:1" }), extra: unknown[] = [];
     const reply = await worker.run({ attempt: "s/a#1", about: "a", mode: "build", cwd: dir, prompt: "go", session: null, save: () => {}, onEvent: () => {}, onLimit: (l: { extra: unknown }) => extra.push(l.extra) } as unknown as WorkerCall, new AbortController().signal);
     assert.deepEqual([reply.ran, reply.tokens, reply.fresh, reply.said, extra], ["claude-fable-9", 4321, 4021, 4000, [false, true, true, null]]);
+    assert.deepEqual([reply.effort, reply.version], ["high", "2.1.94"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

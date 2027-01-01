@@ -12,11 +12,12 @@ import { Bench } from "./bench.ts";
 import { bridge, type Bridge } from "./bridge.ts";
 import { Refused, type Engine } from "./engine.ts";
 import { cleanEnv, guarded, scratch } from "./exec.ts";
+import { type Found, inWords, onPhone, PHONE, SLIDES } from "./phone.ts";
 import { showsOn } from "./ports.ts";
 import { commandWords, type Project } from "./project.ts";
 import { sessionOf } from "./plans.ts";
 import { processes } from "./processes.ts";
-import type { Repo } from "./repo.ts";
+import { UNTOUCHED, type Repo } from "./repo.ts";
 import { screenLook } from "./screens.ts";
 import type { Row } from "./store.ts";
 import { findSpot } from "../ui/spot.js";
@@ -25,6 +26,7 @@ import { findSpot } from "../ui/spot.js";
     until words are there, or gone, for `seconds` at most. */
 export type Step = Readonly<{ click?: string; type?: string; into?: string; wait_for?: string; wait_gone?: string; seconds?: number }>;
 export type Ask = Readonly<{ path: string; steps?: readonly Step[] }>;
+const narrow = (size: string): boolean => parseInt(size) < PHONE;
 const types = (ask: Ask): boolean => (ask.steps ?? []).some((s) => s.type !== undefined);
 const words = (w: unknown): boolean => typeof w === "string" && w.trim() !== "";
 const isStep = (s: any): boolean => {
@@ -259,6 +261,12 @@ export class Looks {
     this.engine.store.set(`newcomer.${task}`, byNew ? "yes" : "no");
   }
 
+  /** The tasks that have pictures and still have their copy of the code, without those that were dropped. */
+  shown(): string[] {
+    const there = this.repo.kept();
+    return this.engine.store.all("select l.task from (select distinct task from looks) l join tasks t on t.id = l.task where t.state != 'dropped'").map((l) => l.task as string).filter(there);
+  }
+
   /** The project's other ways to open this task's preview, those its worktree can do. Until its builder has said, they are
      shown. */
   also(task: string): Readonly<{ label: string; to: string }>[] {
@@ -423,25 +431,30 @@ export class Looks {
     mkdirSync(folder, { recursive: true });
     // The newest picture of each page and size, to tell a version that looks just the same.
     const shotsBefore = store.all("select path, size, file from looks where task = ? order by look desc, rowid desc", task);
-    const shots: Shot[] = [];
+    const shots: (Shot & { phone: string | null })[] = [];
     let spoiled = false, same = shotsBefore.length > 0;
     const outside: boolean[] = [];
     let patch: string | null = null;
+    const untouched = screen === UNTOUCHED, before = untouched ? [] : await this.before(task);
     for (const [i, a] of asks.entries()) {
       // What is typed is mostly saved, so it is done once and not again at each size.
       for (const size of types(a) ? sizes.slice(0, 1) : sizes) {
         const [width, height] = size.split("x").map(Number);
-        const { context, origin, said, faults } = await this.window(browser, task, port, { viewport: { width, height }, colorScheme: scheme });
+        const { context, origin, said, faults } = await this.window(browser, task, port, { viewport: { width, height }, colorScheme: scheme, hasTouch: narrow(size) });
         try {
-          const { blank, ...seen } = await this.one(await context.newPage(), origin, a, said);
+          const { blank, phone, ...drawn } = await this.one(await context.newPage(), origin, a, said), way = JSON.stringify([a.path, size, a.steps ?? []]);
+          // A page that did not come up well is set beside no other look, and no other beside it.
+          const well = faults() === 0 && drawn.blocks.every((b) => b.startsWith(SLIDES)), at = phone && inWords(phone, well ? before.filter((b) => b.way === way).map((b) => b.found) : [], untouched);
+          const unseen = types(a) && !narrow(size) && sizes.some(narrow) && !asks.some((b) => b.path === a.path && !types(b)) && !store.one("select 1 from looks where task = ? and screen = ? and path = ? and cast(size as integer) < ?", task, screen, a.path, PHONE);
+          const seen = { ...drawn, blocks: at ? [...drawn.blocks.filter((b) => !b.startsWith(SLIDES)), ...at.blocks] : drawn.blocks, problems: [...drawn.problems, ...(at?.problems ?? []), ...(unseen ? [`you typed on this page, so it was seen at ${size} only. Look at it once more without typing, to see it on a phone`] : [])] };
           // A live route that fails and that this change has nothing to do with is told and fails nobody.
           const routes = seen.blocks.length === 0 ? null : unrelated(seen.blocks, origin, (patch ??= (await this.repo.live(task)).map((f) => f.patch).join("")));
           const shot = routes === null ? seen : { ...seen, blocks: [], problems: [...seen.problems, `not from your change, so leave it: the live API failed at ${routes.join(", ")}`] };
-          const before = shotsBefore.find((s) => s.path === a.path && s.size === size);
-          same &&= before !== undefined && existsSync(join(folder, before.file)) && readFileSync(join(folder, before.file)).equals(shot.png);
+          const last = shotsBefore.find((s) => s.path === a.path && s.size === size);
+          same &&= last !== undefined && existsSync(join(folder, last.file)) && readFileSync(join(folder, last.file)).equals(shot.png);
           const file = `${n}-${i + 1}-${size}.png`;
           writeFileSync(join(folder, file), shot.png);
-          shots.push({ ...shot, file, size, path: a.path });
+          shots.push({ ...shot, file, size, path: a.path, phone: phone && well ? JSON.stringify({ way, found: phone }) : null });
           if (shot.blocks.length > 0) outside.push(outsideFault(shot.blocks, origin));
           spoiled ||= blank || (shot.blocks.length > 0 && faults() > 0);
         } finally {
@@ -454,11 +467,19 @@ export class Looks {
     // A version that looks just like the one before it has used up nothing either.
     spoiled ||= outer || same;
     store.tx(() => {
-      shots.forEach((s) => store.run("insert into looks (task, look, tree, screen, outside, path, size, file, problems, blocks, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        task, n, tree, screen, outer ? 1 : 0, s.path, s.size, s.file, JSON.stringify(s.problems), JSON.stringify(s.blocks), store.now()));
+      shots.forEach((s) => store.run("insert into looks (task, look, tree, screen, outside, path, size, file, problems, blocks, phone, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        task, n, tree, screen, outer ? 1 : 0, s.path, s.size, s.file, JSON.stringify(s.problems), JSON.stringify(s.blocks), s.phone, store.now()));
       store.event("look.taken", attempt, { look: n, pages: asks.map((a) => a.path), ...(spoiled ? { spoiled } : {}) });
     });
     return shots;
+  }
+
+  /** What a phone showed of each page, and the way it was opened, before this task changed a screen. It counts only while the task stands on
+      those same screens. One that was set on a newer main has what is wrong there from others, and what they mended excuses nothing. */
+  private async before(task: string): Promise<readonly Readonly<{ way: string; found: Found }>[]> {
+    const looks = this.engine.store.all("select tree, phone from looks where task = ? and screen = ? and phone is not null", task, UNTOUCHED), same = new Set<string>();
+    for (const tree of new Set<string>(looks.map((l) => l.tree))) if ((await this.repo.drawn(task, tree, this.shows).catch(() => null)) === UNTOUCHED) same.add(tree);
+    return looks.filter((l) => same.has(l.tree)).map((l) => JSON.parse(l.phone));
   }
 
   /** One picture of a page with a drawing laid over it where it was drawn. The page is not opened again: it is built from what
@@ -495,7 +516,7 @@ export class Looks {
     }
   }
 
-  private async one(page: Page, base: string, ask: Ask, said: readonly string[]): Promise<Omit<Shot, "file" | "size" | "path"> & { blank: boolean }> {
+  private async one(page: Page, base: string, ask: Ask, said: readonly string[]): Promise<Omit<Shot, "file" | "size" | "path"> & { blank: boolean; phone: Found | null }> {
     const errors: string[] = [], theirs = new Set<string>();
     // A picture another site does not have, such as the icon of a site with none, is not the page's own fault. Its own pictures are.
     page.on("response", (r) => r.status() >= 400 && r.request().resourceType() === "image" && new URL(r.url()).origin !== new URL(base).origin && theirs.add(r.url()));
@@ -539,8 +560,10 @@ export class Looks {
       });
       await settle();
     }
-    const found = await page.evaluate(measure, this.preview.minText);
-    return { png: await page.screenshot(), blank: found.blank, problems: [...found.problems, ...new Set(said), ...waits], blocks: [...new Set([...(found.blank ? ["the page came up blank"] : []), ...found.blocks, ...errors, ...(busy === null ? [] : [busy])])] };
+    const found = await page.evaluate(measure, this.preview.minText), png = await page.screenshot();
+    // A page on which this cannot be measured is still seen.
+    const phone = page.viewportSize()!.width >= PHONE ? null : ((await page.evaluate(`(() => { try { return (${onPhone})(); } catch (e) { return String(e); } })()`)) as Found | string), failed = typeof phone === "string" ? [`what a phone shows badly could not be measured here: ${phone}`] : [];
+    return { png, blank: found.blank, phone: typeof phone === "string" ? null : phone, problems: [...found.problems, ...failed, ...new Set(said), ...waits], blocks: [...new Set([...(found.blank ? ["the page came up blank"] : []), ...found.blocks, ...errors, ...(busy === null ? [] : [busy])])] };
   }
 
   /** Which of these things are not in sight on their pages, by number. Each page is opened once, at the first size. */

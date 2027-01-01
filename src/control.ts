@@ -11,6 +11,8 @@ import { HOLD_MS, hold, letGo } from "./hold.ts";
 import { LONGEST, type Learning } from "./learn.ts";
 import { APART, chainProblems, isNever, LONG_CHAIN, NEVER_LANDS, planProblems, type TaskPlan } from "./plan.ts";
 import { bitten } from "./bites.ts";
+import { checkBrief, markCheck, learned } from "./missed.ts";
+import { PASSED, proofsBefore } from "./proof-before.ts";
 import { isNone } from "./marks.ts";
 import { HARD_ABOUT, hardProblem } from "./hard.ts";
 import { CASES_ABOUT, newBrief, OUT_OF_SCOPE, type Planning, SAME_BEHAVIOR, UNTESTED, UNVERIFIED, USED_BY } from "./planning.ts";
@@ -25,6 +27,7 @@ import { flip, switches, switchNames } from "./switches.ts";
 import { needPower, POWERS, powerOn, switchPower, usedPower, type Power } from "./powers.ts";
 import type { Previews } from "./preview.ts";
 import { ABOUT, QUESTIONS, closeQuestions, dismiss, tourOf, waiting } from "./tour.ts";
+import { PARTS_FORM } from "./places.ts";
 import { checkProblem, type Project } from "./project.ts";
 import { apartFigures } from "./apart.ts";
 import { AHEAD, aheadKey, focusFirst, isAhead, switchFocusFirst } from "./order.ts";
@@ -32,10 +35,13 @@ import { DRAWS_NOTHING, isWhy, markUndrawn, switchUndrawn, unmarkUndrawn } from 
 import { GROUPS } from "./groups.ts";
 import { Progress } from "./progress.ts";
 import { needNamed } from "./named.ts";
+import * as requests from "./requests.ts";
 import { link, namesPull, numbersIn, PULL } from "./pulls.ts";
 import type { Queue } from "./queue.ts";
 import { Settings } from "./settings.ts";
+import type { Combine } from "./combine.ts";
 import type { Finish } from "./finish.ts";
+import type { Gather } from "./gather.ts";
 import type { Shelf } from "./shelf.ts";
 import type { Accept } from "./accept.ts";
 import type { Sources } from "./sources.ts";
@@ -44,8 +50,8 @@ import { isSession, ownersWord } from "./who.ts";
 import { deleteSwarm, dismissFinished, dismissSwarm, restoreSwarm } from "./swarms.ts";
 import { KEYS, workPaused } from "./tuning.ts";
 
-type Arg = Readonly<{ type: "string" | "integer" | "strings" | "tasks" | "questions" | "areas"; about: string; optional?: true; /** It is there only while the owner leaves this power on. */ power?: Power }>;
-type Tool = Readonly<{ about: string; args: Readonly<Record<string, Arg>>; ownerOnly?: true; sessions?: true; /** It is there only while the owner leaves this power on (powers.ts). */ power?: Power; run: (args: any, by: string) => unknown }>;
+type Arg = Readonly<{ type: "string" | "integer" | "strings" | "tasks" | "questions" | "areas" | "parts"; about: string; optional?: true; /** It is there only while the owner leaves this power on. */ power?: Power }>;
+type Tool = Readonly<{ about: string; args: Readonly<Record<string, Arg>>; ownerOnly?: true; sessions?: true; /** It is there only while the owner leaves this power on (powers.ts). */ power?: Power; /** It is there only while this holds, such as while a tracker is switched on. */ when?: () => boolean; run: (args: any, by: string) => unknown }>;
 export type Tools = Readonly<Record<string, Tool>>;
 
 const task: Arg = { type: "string", about: "the task, such as checkout/api" };
@@ -70,11 +76,14 @@ const TASKS = {
 };
 
 const AREAS = { type: "array", description: "the areas, the most important first", items: { type: "object", required: ["name", "items"], properties: {
-  name: { type: "string" }, items: { type: "array", items: { type: "string" }, description: "the tracker's ids that make it up, such as an epic's" }, by: { type: "string", description: "YYYY-MM-DD, when it must be done by a date" } } } };
+  name: { type: "string" }, items: { type: "array", items: { type: "string" }, description: "what makes it up: ids of the tracker, such as an epic's, or a part of the app as part: and its whole name, such as part:Shop/Basket, which read_parts gives. A part holds all open work that is sorted there, also what comes in later" }, by: { type: "string", description: "YYYY-MM-DD, when it must be done by a date" } } } };
 
 const PART_ABOUT = `the part of the harness it is about, under which the owner finds it: ${Object.entries(GROUPS).map(([k, name]) => `${k} (${name})`).join(", ")}`;
 
-export function makeTools(engine: Engine, queue: Queue, project: Project, plans: Plans, learning: Learning, previews?: Previews, sources?: Sources, close?: (session: number, by: string) => Promise<void>, misfit?: (swarm: string | null, tasks: readonly TaskPlan[]) => Promise<string[]>, rulings?: Rulings, team?: Team, progress = new Progress(engine.store, learning), planning?: Planning, watch?: LiveWatch, live?: Live, shelf?: Shelf, accept?: Accept, settings = new Settings(engine, queue), finish?: Finish): Tools {
+/** Asked for only once work was held up for what it looks like (gather.ts). */
+const OTHER = { other_work: { type: "string" as const, about: "only when this was held up because it looks like work that is there: how it differs, in a sentence that names each of those by its id. The owner reads it", optional: true as const } };
+
+export function makeTools(engine: Engine, queue: Queue, project: Project, plans: Plans, learning: Learning, previews?: Previews, sources?: Sources, close?: (session: number, by: string) => Promise<void>, misfit?: (swarm: string | null, tasks: readonly TaskPlan[]) => Promise<string[]>, rulings?: Rulings, team?: Team, progress = new Progress(engine.store, learning), planning?: Planning, watch?: LiveWatch, live?: Live, shelf?: Shelf, accept?: Accept, settings = new Settings(engine, queue), finish?: Finish, gather?: Gather, combine?: Combine): Tools {
   const { store } = engine;
   const allowed = (tasks: readonly TaskPlan[]): void => {
     const problems = tasks.flatMap((t) => t.checks.map((c) => checkProblem(c, project.allowChecks)).filter((p) => p !== null).map((p) => `${t.key}: ${p}`));
@@ -113,24 +122,31 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
   const planned = async (swarm: string | null, tasks: readonly TaskPlan[], by: string): Promise<readonly TaskPlan[]> => (planning ? planning.take(tasks, by, swarm) : tasks);
   /** What other open work these may clash with, for whoever plans them. The owner's page has no place for it. */
   const shares = (tasks: readonly Plan[], swarm: string | null, by: string): string | null => (by === "owner" ? null : overlap(store, tasks, swarm));
+  /** The same, with the open items of the tracker that belong near them and that none of them finishes (gather.ts). */
+  const nearby = async (tasks: readonly TaskPlan[], swarm: string | null, by: string): Promise<string | null> => (by === "owner" ? null : [shares(tasks, swarm, by), await gather?.beside(tasks, swarm)].filter(Boolean).join("\n\n") || null);
   const { track } = project;
   const tracked = (found: readonly (string | undefined)[]): void => {
     if (track && !found.some((s) => s?.startsWith(`${track.source}:`) || s?.startsWith("pull:"))) throw new Refused(["this work is not in the tracker yet: add it with track_work, then set what that gives as the source of the task that finishes it"]);
   };
+  /** Asked anew each time, since a tracker can be switched on and off while this runs. */
+  const compares = (): boolean => gather?.works === true, combines = (): boolean => combine?.works === true;
+  /** What goes with each of these items. A tracker that cannot be compared keeps nobody from reading it. */
+  const marked = async (ids: readonly string[]): ReturnType<Gather["marks"]> => (gather?.works ? gather.marks(ids).catch((error: Error) => (console.error("what belongs with these items:", error), new Map())) : new Map());
   const needs = <T>(it: T | undefined, what: string): T => { if (it === undefined) throw new Refused([`this project has no ${what}`]); return it; };
   return {
     create_swarm: {
       about: "Start a swarm: a goal broken into tasks with their dependencies. Every ready task starts at once, so make the graph wide.",
-      args: { id: { type: "string", about: "a short lowercase name" }, goal: { type: "string", about: "what will be true when it is done" }, tasks: { type: "tasks", about: "the tasks" }, draft: { type: "string", about: "yes to leave it paused for the owner to read first", optional: true } },
+      args: { id: { type: "string", about: "a short lowercase name" }, goal: { type: "string", about: "what will be true when it is done" }, tasks: { type: "tasks", about: "the tasks" }, draft: { type: "string", about: "yes to leave it paused for the owner to read first", optional: true }, ...(gather ? OTHER : {}) },
       run: async (a, by) => {
         nameOk(a.id);
         allowed(a.tasks);
         tracked(a.tasks.map((t: TaskPlan) => t.source));
         waitsRight(null, a.tasks);
+        await gather?.mayPlan(null, a.tasks, a.other_work ?? "", by);
         await fits(null, a.tasks);
         const tasks = ahead(await planned(null, a.tasks, by), by);
         await sources?.mayStart(null, tasks);
-        const beside = shares(tasks, a.id, by);
+        const beside = await nearby(tasks, a.id, by);
         engine.createSwarm(a.id, a.goal, tasks, a.draft === "yes");
         mark(a.id, tasks, by);
         planning?.made(tasks.map((t) => `${a.id}/${t.key}`));
@@ -138,8 +154,27 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
       },
     },
     ...(track ? { track_work: { about: `Add work that did not come from the tracker to it, before starting it. Gives the source to set. ${track.how}`,
-      args: { kind: { type: "string", about: "feature, bug or task" }, title: { type: "string", about: "its title" }, body: { type: "string", about: "its description" }, owner: { type: "string", about: `whose work it is: ${Object.keys(track.owners).join(" or ")}` } },
-      run: (a: any) => (["feature", "bug", "task"].includes(a.kind) ? sources!.file(a.kind, a.title, a.body, a.owner) : (() => { throw new Refused(["kind is feature, bug or task"]); })()) } } : {}),
+      args: { kind: { type: "string", about: "feature, bug or task" }, title: { type: "string", about: "its title" }, body: { type: "string", about: "its description" }, owner: { type: "string", about: `whose work it is: ${Object.keys(track.owners).join(" or ")}` }, ...(gather ? OTHER : {}) },
+      run: async (a: any, by: string) => {
+        if (!["feature", "bug", "task"].includes(a.kind)) throw new Refused(["kind is feature, bug or task"]);
+        const like = (await gather?.mayTrack({ title: a.title, text: a.body, other: a.other_work }, by)) ?? [], made = await sources!.file(a.kind, a.title, a.body, a.owner);
+        gather?.forget();
+        if (like.length > 0) await gather!.apart([made, ...like], a.other_work ?? "it was made all the same", by, false);
+        return made;
+      } } } : {}),
+    ...(gather ? {
+      similar_items: { when: compares, about: "Search the tracker for items that are alike, or that belong together. Give items, words or files, and you get what looks like the same work, what else belongs with it because it is about the same thing or touches the same files or functions, and a first draft of waves for all of it. An epic stands for its open parts. Use it before you plan work on any part of the app, so that one swarm does what belongs together, and to see whether something is in the tracker already. With nothing given, it lists every group of open items that look like one piece of work, and after those, with part: true, pairs that only partly ask for the same, where an item stands in one group or pair at the most. The owner makes those one on the Work page, and picks there what comes along.",
+        args: { items: { type: "strings" as const, about: "ids to look near, such as bd-12", optional: true as const }, words: { type: "string" as const, about: "what it is about, in the words an item would use", optional: true as const }, files: { type: "strings" as const, about: "paths in the repo", optional: true as const } },
+        run: async (a: any) => (a.items?.length > 0 || a.words || a.files?.length > 0 ? gather.near({ items: (a.items ?? []).map(String), words: a.words ?? "", files: (a.files ?? []).map(String) }) : gather.groups(30_000).then((all) => ({ ...all, groups: all.groups.map((g) => ({ ...g, items: g.items.map(({ text: _, why: __, ...i }) => i) })) }))) },
+      keep_apart: { when: compares, about: "Say that items which look the same are different work, so that you are not asked about them again. Read them first. It stays on the owner's list until the owner has settled it on the Work page.", args: { items: { type: "strings" as const, about: "two ids or more" }, why: { ...why, about: "how they differ" } }, run: (a: any, by: string) => gather.apart(a.items.map(String), a.why, by) },
+      not_apart: { about: "Take back that two items are different work.", ownerOnly: true as const, args: { items: { type: "strings" as const, about: "their two ids" } }, run: (a: any, by: string) => gather.notApart(a.items.map(String), by) },
+    } : {}),
+    ...(combine ? {
+      combine_items: { when: combines, about: "Take items that ask for the same work into one of them. keep stays open and asks for all that the others ask for, each thing once. The others are closed with a note that says where they went, and what waited on them waits on keep. The owner does this on the Work page, with Clean up under Possible duplicates, and picks there what comes along where they differ. You may do it only on a plain yes that the owner wrote in this chat, to a message of yours that names each item by its id. Code checks that, and anything more than a yes goes to the Work page. Nothing is deleted, and split_item undoes it. Until they are combined, plan one task that does all of it and names every item in its brief.", power: "combine-items" as const,
+        args: { keep: { type: "string" as const, about: "the id of the one that stays open" }, items: { type: "strings" as const, about: "the ids of the others, 1 to 6" }, words: { type: "string" as const, about: "The owner's own words, exactly as they stand in this chat", optional: true as const }, why: { ...why, about: "how these are one piece of work", optional: true as const }, take: { type: "strings" as const, about: "only from the Work page: what the owner picked of what differs", optional: true as const }, print: { type: "string" as const, about: "only from the Work page: what stands for the words it was picked from", optional: true as const } },
+        run: (a: any, by: string) => combine.put({ keep: a.keep, items: a.items.map(String), words: a.words ?? "", why: a.why ?? "", ...(by === "owner" && Array.isArray(a.take) ? { take: a.take.map(String), print: a.print ?? "" } : {}) }, by) },
+      split_item: { when: combines, about: "Take one item out again of the one it was combined into. It is open as before.", args: { item: { type: "string" as const, about: "its id" }, why: { ...why, about: "why it comes out again" } }, run: (a: any, by: string) => combine.back(a.item, a.why, by) },
+    } : {}),
     ...(shelf ? {
       shelve_item: { about: "Take a tracker item that the owner decided against out of the work, so that next_work stops naming it and nobody builds it later. close is for work that is never to be done, park for work that may come back, later with until for work that the owner put off, such as to after a launch: Hamlet brings that back on the day, and until then it counts in no area. Needs the owner's own answer: a card answered on the page, or words written in this chat. A second reader has to agree that it covers this very item. The answer and its date go on the item, nothing is deleted, and unshelve_item undoes it. An item with open parts is refused: take the parts one by one.", power: "shelve-items" as const, args: { item: { type: "string" as const, about: "its id, such as bd-12" }, how: { type: "string" as const, about: "close, park or later" }, until: { type: "string" as const, about: "with later, the day it comes back, as YYYY-MM-DD", optional: true as const }, card: { type: "string" as const, about: "the card the owner answered, such as checkout/api?2", optional: true as const }, words: { type: "string" as const, about: "in place of a card, the owner's own words, exactly as they stand in this chat", optional: true as const }, why: { ...why, about: "how the owner's answer covers this item" } }, run: (a: any, by: string) => shelf.put({ item: a.item, how: a.how, until: a.until, card: a.card ?? "", words: a.words ?? "", why: a.why }, by) },
       unshelve_item: { about: "Bring back an item that shelve_item took out of the work, or that was closed as done. The owner is told.", args: { item: { type: "string" as const, about: "its id" }, why: { ...why, about: "why it comes back" } }, run: (a: any, by: string) => shelf.back(a.item, a.why, by) },
@@ -148,6 +183,7 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
     quick_change: { about: "Make one small change, with no plan. It gets an agent as soon as a place is free, after the ready tasks of the owner's areas unless it is in one or has `ahead`, is checked and reviewed by its real size, and lands first.",
       args: { ask: { type: "string", about: "what to change, and anything needed to find it" }, checks: { type: "string", about: "its checks, one a line; left out, the project's quick checks", optional: true }, source: { type: "string", about: "what it finishes, such as issue:12", optional: true },
         used_by: { type: "strings", about: USED_BY, optional: true }, unverified: { type: "strings", about: UNVERIFIED, optional: true }, cases: { type: "strings", about: CASES_ABOUT, optional: true }, hard: { type: "strings", about: HARD_ABOUT, optional: true }, out_of_scope: { type: "string", about: OUT_OF_SCOPE, optional: true }, untested: { type: "string", about: UNTESTED, optional: true }, same_behavior: { type: "string", about: SAME_BEHAVIOR, optional: true }, ahead: { type: "string", about: AHEAD, optional: true }, pull: { type: "string", about: PULL, optional: true },
+        ...(gather ? OTHER : {}),
         findings: { type: "strings", about: "what minor_findings lists that this mends: up to 8 numbers from one area. Their words go into the brief", optional: true }, failure: { type: "string", about: "or one failure that repeats, by its name there", optional: true },
         model: { type: "string", about: "a model other than the usual one, as choose_model lists them. Give effort and model_why with it", optional: true, power: "choose-model" }, effort: { type: "string", about: "low, medium, high, xhigh or max", optional: true, power: "choose-model" }, model_why: { type: "string", about: "what about this work needs it", optional: true, power: "choose-model" } },
       run: (a, by) => {
@@ -164,14 +200,15 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
         if (checks.length === 0) throw new Refused(["name a check that proves it: this project has no quick checks set"]);
         const problems = checks.map((c: string) => checkProblem(c, project.allowChecks)).filter((p: string | null) => p !== null);
         if (problems.length > 0) throw new Refused(problems);
-        const beside = shares([{ key: "change", files: ["**"], brief: ask }], null, by), told = (id: string): string => (beside === null ? id : `${id}\n\n${beside}`);
-        if (!planning && (!a.source || !sources)) return told(quick(ask, checks, why));
+        const beside = shares([{ key: "change", files: ["**"], brief: ask }], null, by), told = (id: string, more: string | null = beside): string => (more === null ? id : `${id}\n\n${more}`);
+        if (!planning && !gather && (!a.source || !sources)) return told(quick(ask, checks, why));
         const asked: TaskPlan = { key: "change", title: ask.trim().split("\n")[0], brief: ask, deps: [], files: ["**"], checks, source: a.source, used_by: a.used_by, unverified: a.unverified, cases: a.cases, out_of_scope: a.out_of_scope, untested: a.untested, same_behavior: a.same_behavior, hard: a.hard };
-        return planned(null, [asked], by).then(async ([task]) => {
+        // What mends small findings is made of them, so it is like no item.
+        return (mend === null ? gather?.mayPlan(null, [asked], a.other_work ?? "", by) ?? Promise.resolve() : Promise.resolve()).then(() => planned(null, [asked], by)).then(async ([task]) => {
           if (a.source) await sources?.mayStart(null, [{ key: "change", title: "", brief: "", deps: [], files: [], checks: [], source: a.source }]);
-          const id = quick(task.brief, checks, why);
+          const more = await nearby([asked], null, by), id = quick(task.brief, checks, why);
           planning?.made([id]);
-          return told(id);
+          return told(id, more);
         });
       } },
     tell_again: { about: "Tell the tracker once more that an item has landed, when it could not be told before.", args: { item: { type: "string", about: "the item, such as issue:12" } }, run: (a) => sources!.tellAgain(a.item) },
@@ -193,16 +230,17 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
     take_commit: { about: "Take one finished commit, made outside the harness, through the queue as it is. Only for a commit that the owner said may land whole, which harness.json lists.", args: { commit: { type: "string", about: "its full id" }, title: { type: "string", about: "what it does, in plain words" }, source: { type: "string", about: "what it finishes, such as issue:12", optional: true } },
       run: (a) => (tracked([a.source]), sources!.takeCommit(a.commit, a.title, a.source)) },
     open_pull: { about: "Put a finished change up on GitHub as a pull request instead of landing it. Merging it there lands it.", ownerOnly: true, args: { task }, run: (a, by) => sources!.open(a.task, by) },
-    add_tasks: { about: "Add tasks to a swarm.", args: { swarm, tasks: { type: "tasks", about: "the tasks" } }, run: async (a, by) => {
+    add_tasks: { about: "Add tasks to a swarm.", args: { swarm, tasks: { type: "tasks", about: "the tasks" }, ...(gather ? OTHER : {}) }, run: async (a, by) => {
       allowed(a.tasks);
       waitsRight(a.swarm, a.tasks);
+      await gather?.mayPlan(a.swarm, a.tasks, a.other_work ?? "", by);
       await fits(a.swarm, a.tasks);
       const tasks = ahead(await planned(a.swarm, a.tasks, by), by);
       await sources?.mayStart(a.swarm, tasks);
       engine.addTasks(a.swarm, tasks);
       mark(a.swarm, tasks, by);
       planning?.made(tasks.map((t) => `${a.swarm}/${t.key}`));
-      return shares(tasks, a.swarm, by) ?? undefined;
+      return (await nearby(tasks, a.swarm, by)) ?? undefined;
     } },
     pause_swarm: { about: "Start no more of a swarm's tasks. Running ones finish.", args: { swarm }, run: (a, by) => engine.pause(a.swarm, by) },
     resume_swarm: { about: "Let a paused swarm go on.", args: { swarm }, run: (a) => engine.resume(a.swarm) },
@@ -226,13 +264,15 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
         if (a.which) flip(store, queue.unused, a.which, a.switch === "on", by);
         return switches(store, project, queue.unused);
       } } } : {}),
-    ...(planning ? { plan_rules: { about: "The rules a plan is held to before a builder gets it: tests (its checks run the tests it names), lists (what else uses a part, and what was not looked up), cases (the two to four cases its tests must prove, which a reviewer looks for), scope (one line on what is not part of the task, which its builder leaves alone and a reviewer looks for), hard (the hard cases the change must hold up in, which its builder tries and writes down before review) and reader (a second agent on the builders' model reads a large or risky plan while it waits). Five act on what comes of a plan: gaps (the regular look back counts builders' questions and helper calls), base (a check that fails in the same tests without the change is told to you and not sent back to the builder), bites (work goes back to its builder, twice at most, when its new and changed tests all pass without the change too, unless its plan has same_behavior or untested), seen (a finding about something a user would see go wrong is serious, whatever its reviewer called it) and near (before its review, work is tried on current main against the tests that read the source tree and those that import what it changed, and goes back when it breaks one). Without `rule`, says which are on, and sets builds from before the rules beside those with them. Switch one only when the owner asks, or off when it does harm.",
-      args: { rule: { type: "string" as const, about: "tests, lists, cases, hard, scope, reader, gaps, base, bites, seen or near", optional: true as const }, switch: { type: "string" as const, about: "on or off", optional: true as const } },
+    ...(planning ? { plan_rules: { about: "The rules a plan is held to before a builder gets it: tests (its checks run the tests it names), lists (what else uses a part, and what was not looked up), cases (the two to four cases its tests must prove, which a reviewer looks for), scope (one line on what is not part of the task, which its builder leaves alone and a reviewer looks for), hard (the hard cases the change must hold up in, which its builder tries and writes down before review) and reader (a second agent on the builders' model reads a large or risky plan while it waits). Seven act on what comes of a plan: gaps (the regular look back counts builders' questions and helper calls), base (a check that fails in the same tests without the change is told to you and not sent back to the builder), bites (work goes back to its builder, twice at most, when its new and changed tests all pass without the change too, unless its plan has same_behavior or untested), missed (whoever repairs a bug that got past names the test that would have shown it, and that test is run on the change that brought it), seen (a finding about something a user would see go wrong is serious, whatever its reviewer called it), before (a reviewer's proof that fails is run once more on the code from before the change, and the finding says so when it passed there, which never drops or settles it) and near (before its review, work is tried on current main against the tests that read the source tree and those that import what it changed, and goes back when it breaks one). Without `rule`, says which are on, and sets builds from before the rules beside those with them. Switch one only when the owner asks, or off when it does harm.",
+      args: { rule: { type: "string" as const, about: "tests, lists, cases, hard, scope, reader, gaps, base, bites, missed, seen, before or near", optional: true as const }, switch: { type: "string" as const, about: "on or off", optional: true as const } },
       run: (a: any, by: string) => {
         if (Boolean(a.rule) !== Boolean(a.switch) || (a.switch && !["on", "off"].includes(a.switch))) throw new Refused(["give both rule and switch, on or off, or neither"]);
         if (a.rule) planning.switch(a.rule, a.switch === "on", by);
-        return { on: planning.rulesOn(), figures: { ...planning.figures(7), tests_run_without_the_change: bitten(store, 7), files_shared_side_by_side: apartFigures(store, 7) } };
+        return { on: planning.rulesOn(), figures: { ...planning.figures(7), tests_run_without_the_change: bitten(store, 7), proofs_on_the_code_from_before: proofsBefore(store, 7), bugs_that_got_past: learned(store, 30), files_shared_side_by_side: apartFigures(store, 7) } };
       } } } : {}),
+    ...(project.planning?.missed ? { build_check: { about: "Have a fixed check built against a kind of bug that keeps getting past, once you were told of one. Its builder tries it on those bugs and on good past changes. Whatever it does, the change is held until the owner says yes: put its figures on the card with ask_owner, how many bugs it stops and how much good work it stops wrongly, in plain words.", args: { kind: { type: "string" as const, about: "the kind, as you were told it" }, ask: { type: "string" as const, about: "what the check does, where it belongs, and which of its kind is there already" } },
+      run: (a: any) => { const brief = checkBrief(store, String(a.kind), String(a.ask)); if (project.quickChecks.length === 0) throw new Refused(["this project has no quick checks set, so nothing would show that it works"]); return engine.quick(brief, project.quickChecks, undefined, undefined, undefined, (id) => markCheck(store, id, String(a.kind))); } } } : {}),
     wake_me: { about: "Be woken when something happens, or at a set time when something can only go on then. For something that happens here, give on, and the time as a backup for when it does not. Until then the task it is for asks nothing of the owner. It outlives a restart and a new session. A reminder set again with nothing changed since the last waits at least twice as long.", args: {
       when: { type: "string", about: "HH:MM for the next time the clock shows it, or YYYY-MM-DD HH:MM, a week ahead at most. status gives the time now" }, why: { type: "string", about: "what to do then, in full: you may not remember" }, task: { ...task, optional: true },
       on: { type: "strings", about: `what wakes you before that time: ${WAKE_ON.join(", ")}. All but main-red are about the task`, optional: true } },
@@ -318,6 +358,17 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
       if (by !== "orchestrator") throw new Refused(["only the orchestrator takes its own questions back"]);
       engine.withdraw(a.decision, a.why);
     } },
+    request_step: { about: "Ask the owner to do something that only the owner can do and that is no choice, such as running a command on the owner's own machine or adding a site to the settings. It is said in the chat at once, as a message of its own, and stands as a card on Today until the owner answers or you close it. Never for a question, a remark, or a step that you or an agent can do. Gives its number.", args: {
+      what: { type: "string", about: "what the owner is to do, as one plain line of under 90 letters that makes sense by itself, such as: Run one command to sign in to the bakery's host" },
+      how: { type: "string", about: "one sentence on what it is for, then exactly what to do, with any command in full in a code block. Never ask for a password or a key in the chat" }, task: { ...task, about: "the task that waits for it", optional: true } },
+      run: (a, by) => {
+        if (by !== "orchestrator") throw new Refused(["only the orchestrator asks the owner for a step"]);
+        return requests.ask(store, a);
+      } },
+    close_request: { about: "Take the card of a request_step away, because you have what you asked for or need it no longer. Look first. What the owner answers on the card closes it by itself.", args: { request: { type: "integer", about: "its number" }, why: { ...why, about: "how you know that you have it, or why it is not needed" } }, run: (a, by) => {
+      if (by !== "orchestrator") throw new Refused(["only the orchestrator closes its own requests"]);
+      requests.close(store, a.request, a.why);
+    } },
     clear_change: { about: "Let a held change go because it does none of what is the owner's: it only tightens access, fixes a fault or makes something new and empty. A second reader who sees the change has to agree. The owner can read your reason.", args: { task, why: { type: "string", about: "what the change itself does that shows it" } }, run: (a, by) => needs(rulings, "way to judge changes").clear(a.task, a.why, by) },
     release_on_yes: { about: "Let changes go that the owner has already said yes to in this chat. Code finds the owner's words, and a second reader checks for each change that they cover it. Changes that are not finished yet are judged by the same words when they are.", args: { tasks: { type: "strings", about: "every change the yes covers" }, words: { type: "string", about: "The owner's own words, exactly as they stand in the chat. For a short yes, take the line it quotes too" } }, run: (a, by) => {
       if (isSession(by) && !ownersWord(by)) throw new Refused([`a session lets no change go by itself. ${PASS_ON}`]);
@@ -327,14 +378,15 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
     ...(team && project.decided.length > 0 ? { past_decisions: { about: "What the owner answered before that bears on a question, with the date. Look here before you ask the owner anything, and never ask again what is settled. It says what was decided then, and not what the owner would say to something new.", args: { about: { type: "string", about: "a few telling words" } }, run: (a: any) => team.past(a.about) } } : {}),
     ...(team && team.lookups("orchestrator").length > 0 ? { look_up: { about: team.about("orchestrator"), args: { where: { type: "string" as const, about: "which of these to ask" }, question: { type: "string" as const, about: "the question, in the form it takes" } }, run: (a: any) => team.lookUp(a.where, a.question, "orchestrator", "orchestrator") } } : {}),
     ...(team && project.tests.length > 0 ? { run_test: { about: "Run one test file the way its suite does, on a task's work as it stands when it runs or on main. You do not wait for it: it runs when there is room, one after another, and the result comes to you as a new message once all you started in this turn have ended.", args: { file: { type: "string" as const, about: "its path in the repo" }, task: { ...task, about: "the task whose work to run it on; left out, main", optional: true as const } }, run: (a: any, by: string) => (by === "orchestrator" ? team.later(a.file, a.task || null) : team.testAt(a.file, a.task || null)) } } : {}),
-    read_task: { about: "Everything about one task as it stands now: its whole brief, files and checks, what it builds on, its choices, the findings of its reviews with their full proofs, and what its finished change does that holds it.", args: { task }, run: (a) => {
+    read_task: { about: "Everything about one task as it stands now: its whole brief, files and checks, what it builds on, its choices, what was asked on its screen with the owner's answers, the findings of its reviews with their full proofs, and what its finished change does that holds it.", args: { task }, run: (a) => {
       const row = store.one("select * from tasks where id = ?", a.task);
       if (!row) throw new Refused([`no task ${a.task}`]);
       const commit = store.one("select sha, paths from commits where task = ?", a.task);
       return { task: row.id, title: row.title, state: row.state, attempt: row.attempt, why: engine.explain(row.id), landing: queue.explain(row.id), source: row.source, brief: row.brief, files: JSON.parse(row.files), checks: JSON.parse(row.checks),
         needs: store.all("select needs from deps where task = ? order by needs", a.task).map((d) => d.needs), said: store.one("select note from attempts where id = ?", `${row.id}#${row.attempt}`)?.note ?? "",
         choices: store.all("select id, question, options, recommended, answer, by, why from decisions where task = ? order by rowid", a.task).map((d) => ({ ...d, options: JSON.parse(d.options) })),
-        findings: store.all("select id, reviewer, severity, file, line, problem, harm, proof, answer, verdict, state from findings where task = ? and shadow = 0 and state != 'minor' order by id", a.task).map((f) => ({ ...f, proof: f.proof === null ? null : JSON.parse(f.proof) })),
+        asked_on_screen: (tourOf(engine, a.task)?.items ?? []).map((q) => ({ ask: q.ask, on: `${q.on} on ${q.path}`, answer: q.answer ?? null })),
+        findings: store.all("select id, reviewer, severity, file, line, problem, harm, proof, answer, verdict, state, before from findings where task = ? and shadow = 0 and state != 'minor' order by id", a.task).map(({ before: was, ...f }) => ({ ...f, proof: f.proof === null ? null : JSON.parse(f.proof), ...(was === "passes" ? { its_proof_before_this_change: PASSED } : {}) })),
         change: commit ? { commit: commit.sha, files: JSON.parse(commit.paths), held_for: queue.flags(a.task) } : null };
     } },
     owner_rests: { about: "Note that the owner has gone to bed, or is up again. While the owner is up, a screen being built is settled with the owner, and waits for a look before it lands. While the owner sleeps, builders settle it themselves and nothing waits. Use it as soon as the owner says good night, and when the owner says good morning.", args: { state: { type: "string", about: "asleep or awake" } }, run: (a, by) => {
@@ -381,6 +433,7 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
       system: { type: "string", about: "building, reviewing, testing, landing or questions", optional: true }, measure: { type: "string", about: "the one measure it should lower, such as red-checks", optional: true },
       problem: { type: "string", about: "why tries stop that it should help with: fixes, turns, time, clashes, reviews or impossible", optional: true }, trial: { type: "string", about: "the name of the trial it is in", optional: true },
       proof: { type: "string", about: "where it can be seen, such as its commit", optional: true }, live: { type: "string", about: "when it went live, with its time zone, when that was not just now", optional: true }, improvement: { type: "integer", about: "the suggestion it settles", optional: true },
+      promise: { type: "integer", about: "how much lower the measure should get, in percent, as it was said before the change went live", optional: true },
     }, run: (a) => progress.record(a) },
     look_back: { about: "Measure how the last tasks went now, instead of waiting for the next round.", args: {}, run: () => learning.look() },
     close_session: { about: "End one headless session now, with everything it started. An agent's task stops and waits; a test or a reviewer is run again.", ownerOnly: true, args: { session: { type: "integer", about: "its process number" } }, run: (a, by) => close!(a.session, by) },
@@ -389,14 +442,14 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
     use_plan: { about: "Start using a provider again after it was stopped.", ownerOnly: true, args: { provider: { type: "string", about: "claude or codex" }, name: { type: "string", about: "the plan" } }, run: (a) => plans.use(a.provider, a.name) },
     stop_plan: { about: "Stop using a provider. Its sessions end now and their work waits until it is started again.", ownerOnly: true, args: { provider: { type: "string", about: "claude or codex" } }, run: (a) => plans.rest(a.provider) },
     explain: { about: "Why a task is where it is, in the graph and in the land queue.", args: { task }, run: (a) => `${engine.explain(a.task)}. Land queue: ${queue.explain(a.task)}.` },
-    next_work: { about: "The tracked work that may start now, what unlocks the most first, worked out afresh. It holds only the areas the owner chose, the first one first, with what is `left` in each and the date it must be done `by`. `behind` counts the open items that wait on it, near or far, and `opens` those that could start as soon as it is done. `started` names who began it: look whether anyone still works on it before you take it. Held and parked work is left out. `loose_ends` is what was begun here and not brought to its end, by the records, the most important first: read the item before you close it or go on with it.", args: {}, run: async () => {
+    next_work: { about: "The tracked work that may start now, what unlocks the most first, worked out afresh. It holds only the areas the owner chose, the first one first, with what is `left` in each and the date it must be done `by`. `behind` counts the open items that wait on it, near or far, and `opens` those that could start as soon as it is done. `started` names who began it: look whether anyone still works on it before you take it. Held and parked work is left out. `looks_the_same_as` names open items that look like the same work, and `belongs_with` those that are free and about the same thing or the same files: plan them together. `loose_ends` is what was begun here and not brought to its end, by the records, the most important first: read the item before you close it or go on with it.", args: {}, run: async () => {
       if (!sources) throw new Refused(["this project has no tracker"]);
-      const [order, loose_ends] = await Promise.all([sources.next(), sources.looseEnds()]);
-      return { ...order, loose_ends };
+      const [order, loose_ends] = await Promise.all([sources.next(), sources.looseEnds()]), marks = await marked(order.next.map((n) => n.id));
+      return { ...order, next: order.next.map((n) => ({ ...n, ...marks.get(n.id) })), loose_ends };
     } },
-    read_items: { about: "The tracker's items in full: the text, the state, who has it, the open items it waits on, its open parts and its comments. Read an item here before you brief an agent on it, and never brief from a title. A comment can hold a decision the owner made or a reason to leave it alone.", args: { ids: { type: "string", about: "1 to 8 item ids with spaces between, such as bd-12 bd-13.2" } }, run: (a) => {
+    read_items: { about: "The tracker's items in full: the text, the state, who has it, the open items it waits on, its open parts and its comments. Read an item here before you brief an agent on it, and never brief from a title. A comment can hold a decision the owner made or a reason to leave it alone. `looks_the_same_as` and `belongs_with` name the open items to plan together with it.", args: { ids: { type: "string", about: "1 to 8 item ids with spaces between, such as bd-12 bd-13.2" } }, run: (a) => {
       if (!sources) throw new Refused(["this project has no tracker"]);
-      return sources.read(a.ids.split(/[\s,]+/).filter(Boolean));
+      return sources.read(a.ids.split(/[\s,]+/).filter(Boolean)).then(async (items) => { const marks = await marked(items.map((i) => i.id)); return items.map((i) => ({ ...i, ...marks.get(i.id) })); });
     } },
     set_areas: { about: "Set the areas all work is taken from, the most important first. Only when the owner says what to focus on.", args: { areas: { type: "areas", about: "the areas, in order" } }, run: (a, by) => {
       if (!sources) throw new Refused(["this project has no tracker"]);
@@ -493,7 +546,7 @@ export function makeTools(engine: Engine, queue: Queue, project: Project, plans:
       if (!["fix", "leave"].includes(a.after)) throw new Refused(["after is fix or leave"]);
       return queue.undo(a.task, a.why, a.after, by);
     } },
-    roll_back: { about: "Take a landed batch back out of main and send its changes back.", args: { batch: { type: "integer", about: "the batch" }, why }, run: (a) => queue.rollBack(a.batch, a.why) },
+    roll_back: { about: "Take a landed batch back out of main, with what landed later and builds on it, and send its changes back.", args: { batch: { type: "integer", about: "the batch" }, why }, run: (a) => queue.rollBack(a.batch, a.why) },
   };
 }
 
@@ -519,7 +572,7 @@ export function callTool(tools: Tools, name: string, args: any, by: string): unk
     if (arg.type === "string") return typeof value === "string" ? [] : [`${key} is not text`];
     if (!Array.isArray(value)) return [`${key} is not a list`];
     if (arg.type === "strings") return value.every((x: unknown) => typeof x === "string" || typeof x === "number") ? [] : [`${key} is not a list of texts`];
-    if (arg.type === "questions" || arg.type === "areas") return [];
+    if (arg.type === "questions" || arg.type === "areas" || arg.type === "parts") return [];
     return value.flatMap((t, i) => {
       const bad = TASK_KEYS.filter((k) => (["deps", "files", "checks"].includes(k) ? !(Array.isArray(t?.[k]) && t[k].every((x: unknown) => typeof x === "string")) : typeof t?.[k] !== "string"));
       return bad.map((k) => `task ${i + 1}: ${k} is missing or not in its form`);
@@ -531,11 +584,11 @@ export function callTool(tools: Tools, name: string, args: any, by: string): unk
 
 /** The same tools in MCP form, without the ones only the owner may use and those of a power that is off. */
 export function toolList(tools: Tools, on: (power: Power) => boolean = () => true): object[] {
-  return Object.entries(tools).filter(([, t]) => !t.ownerOnly && (t.power === undefined || on(t.power))).map(([name, tool]) => ({ name, t: { ...tool, args: Object.fromEntries(Object.entries(tool.args).filter(([, a]) => a.power === undefined || on(a.power))) as Tool["args"] } })).map(({ name, t }) => ({
+  return Object.entries(tools).filter(([, t]) => !t.ownerOnly && t.when?.() !== false && (t.power === undefined || on(t.power))).map(([name, tool]) => ({ name, t: { ...tool, args: Object.fromEntries(Object.entries(tool.args).filter(([, a]) => a.power === undefined || on(a.power))) as Tool["args"] } })).map(({ name, t }) => ({
     name, description: t.about,
     inputSchema: {
       type: "object", additionalProperties: false, required: Object.entries(t.args).filter(([, a]) => !a.optional).map(([k]) => k),
-      properties: Object.fromEntries(Object.entries(t.args).map(([k, a]) => [k, a.type === "tasks" ? { ...TASKS, description: a.about } : a.type === "questions" ? QUESTIONS : a.type === "areas" ? AREAS : a.type === "strings" ? { type: "array", items: { type: "string" }, description: a.about } : { type: a.type, description: a.about }])),
+      properties: Object.fromEntries(Object.entries(t.args).map(([k, a]) => [k, a.type === "tasks" ? { ...TASKS, description: a.about } : a.type === "questions" ? QUESTIONS : a.type === "areas" ? AREAS : a.type === "parts" ? PARTS_FORM : a.type === "strings" ? { type: "array", items: { type: "string" }, description: a.about } : { type: a.type, description: a.about }])),
     },
   }));
 }

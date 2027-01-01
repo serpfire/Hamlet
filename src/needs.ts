@@ -3,12 +3,14 @@
 import { retryHelps, type Engine } from "./engine.ts";
 import type { Queue } from "./queue.ts";
 import { redOnMain } from "./red.ts";
+import { openRequests, type Request } from "./requests.ts";
 import type { Sources } from "./sources.ts";
-import type { Row } from "./store.ts";
+import { LEFT, type Row, type Store } from "./store.ts";
+import { named, ownersWord } from "./who.ts";
 
 /** One of `tool`, `say` and `open` is what pressing it does: an action, a line to the orchestrator, or a page to read. */
 export type Choice = Readonly<{ label: string; does: string; recommended?: boolean; tool?: string; args?: object; needs?: string; say?: string; open?: object }>;
-export type Need = Readonly<{ id: string; title: string; why: string; choices: readonly Choice[]; otherwise: string; more?: string; task?: string; decision?: string }>;
+export type Need = Readonly<{ id: string; title: string; why: string; choices: readonly Choice[]; otherwise: string; more?: string; task?: string; decision?: string; /** The request that an answer in the chat settles. */ request?: number }>;
 
 const list = (json: string): string[] => JSON.parse(json);
 const some = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -46,27 +48,54 @@ function failed(engine: Engine, t: Row): Need {
 
 function held(engine: Engine, queue: Queue, c: Row): Need {
   const back: Choice = { label: "Send it back", does: "Its agent changes what you say, and it comes back here.", tool: "send_back", args: { task: c.task }, needs: "words" };
-  if (!queue.needsOwner(c.task)) return {
-    id: `held:${c.task}`, task: c.task, title: `“${c.title}” is finished but held back.`, why: `The reason given: ${brief(c.note)}`,
-    choices: [{ label: "Let it land", does: "It goes in with the next batch and goes live.", recommended: true, tool: "release_change", args: { task: c.task } }, back, { label: "Take it out", does: "It does not land. The work is kept.", tool: "remove_change", args: { task: c.task } }],
-    otherwise: "It stays out. Everything else goes on.",
-  };
+  const read: Choice = { label: "Read the change first", does: "Shows exactly what it changes. You can approve it after.", recommended: true, open: { kind: "task", id: c.task, tab: "diff" } };
+  // Whoever held it had a reason, so letting it land is never what the card advises.
+  if (!queue.needsOwner(c.task)) {
+    const { store } = engine, by = holder(store, c.task), hours = by === null ? 0 : Math.floor((store.now() - by.at) / 3_600_000);
+    const ways: Choice[] = [{ label: "Let it land all the same", does: "It goes in with the next batch and goes live, although it was held back for this.", tool: "release_change", args: { task: c.task } }, back, { label: "Take it out", does: "It does not land. The work is kept.", tool: "remove_change", args: { task: c.task } }];
+    return by === null
+      ? { id: `held:${c.task}`, task: c.task, title: `“${c.title}” is finished but held back.`, why: `The reason given: ${brief(c.note)}`, choices: [{ ...read, does: "Shows exactly what it changes. You can let it land after." }, ...ways], otherwise: "It stays out. Everything else goes on." }
+      : { id: `held:${c.task}`, task: c.task, title: `“${c.title}” has been held back for ${hours} hours.`, why: `The reason ${named(by.who)} gave: ${brief(c.note)}`,
+        choices: [{ label: "Ask whether that is over", does: "The orchestrator looks, and lets it land if it is.", recommended: true, say: `${c.task} has been held back for ${hours} hours: “${brief(c.note)}”. Look whether that is over. If it is, let it land. If not, tell me in one line what it waits for.` }, ...ways],
+        otherwise: "It stays out until the orchestrator lets it go. Everything else goes on." };
+  }
   const commit = engine.store.one("select paths, sha from commits where task = ?", c.task)!, flags = queue.flags(c.task);
   const reasons = flags.slice(0, 3).map((f) => `${f.path === "" ? "" : `${f.path} `}${f.path === "" ? f.why : `(${f.why})`}`);
   const notes = engine.store.one("select count(*) n from findings where task = ? and sha = ? and shadow = 0 and state = 'minor'", c.task, commit.sha)!.n;
   return {
     id: `held:${c.task}`, task: c.task, title: `Can “${c.title}” go live?`,
     why: `It is built, tested and reviewed${notes > 0 ? `, with ${some(notes, "small note", "small notes")} from the reviewers` : ""}. It needs your yes because of ${reasons.join(", ")}${flags.length > 3 ? ` and ${flags.length - 3} more` : ""}.`,
-    choices: [{ label: "Read the change first", does: "Shows exactly what it changes. You can approve it after.", recommended: true, open: { kind: "task", id: c.task, tab: "diff" } }, { label: "Approve it", does: "It lands with the next batch and goes live.", tool: "release_change", args: { task: c.task } }, back],
+    choices: [read, { label: "Approve it", does: "It lands with the next batch and goes live.", tool: "release_change", args: { task: c.task } }, back],
     otherwise: "It stays out. Everything else goes on.",
   };
 }
 
-/** How long the orchestrator has to settle a held change, or to ask about it properly, before it is a card as it stands. */
-const SETTLE_MS = 30 * 60_000;
+/** Something only the owner can do, which the orchestrator asked for in the chat. */
+const asked = (r: Request): Need => ({
+  id: `request:${r.line}`, request: r.line, title: r.what, why: r.how, ...(r.task ? { task: r.task } : {}),
+  choices: [
+    { label: "Done", does: "Hamlet goes on from there.", recommended: true, say: `> ${r.what}\n\nDone.` },
+    { label: "Open it in the chat", does: "Shows the message this comes from.", open: { kind: "line", id: String(r.line) } },
+  ],
+  otherwise: "What needs it waits. Everything else goes on.",
+});
+
+/** Who holds back a change that has nothing of the owner's in it, and since when. Null when it is the owner, or a pull request on GitHub. */
+function holder(store: Store, task: string): { who: string; at: number } | null {
+  const last = store.one("select at, json_extract(data, '$.by') who from events where type = 'queue.hold' and ref = ? order by seq desc limit 1", task);
+  return !last?.who || ownersWord(last.who) || store.setting(`pull.${task}`) !== null ? null : { who: last.who, at: last.at };
+}
+
+/** How long the orchestrator has to settle a held change, or to ask about it properly, before it is a card as it stands. One that it held back
+    itself, for a reason of its own, is its own to let go: it is a card only when it seems forgotten. */
+const SETTLE_MS = 30 * 60_000, FORGOTTEN_MS = 12 * 3_600_000;
 function beingSettled(engine: Engine, queue: Queue, task: string): boolean {
-  if (!queue.needsOwner(task)) return false;
-  const { store } = engine, since = store.one("select max(at) at from events where type = 'car.joined' and ref = ?", task)?.at;
+  const { store } = engine;
+  if (!queue.needsOwner(task)) {
+    const by = holder(store, task);
+    return by !== null && (store.now() - by.at < FORGOTTEN_MS || store.one("select 1 from wakes where task = ?", task) !== undefined);
+  }
+  const since = store.one("select max(at) at from events where type = 'car.joined' and ref = ?", task)?.at;
   if (store.one("select 1 from decisions d, json_each(d.covers) c where d.answer is null and json_extract(c.value, '$.task') = ?", task)) return true;
   if (store.one("select 1 from effects where kind = 'judge' and ref = ? and state != 'done'", task)) return true;
   return since !== undefined && since !== null && store.now() - since < SETTLE_MS;
@@ -86,16 +115,17 @@ export function needs(engine: Engine, queue: Queue, sources?: Sources): Need[] {
   const { store } = engine, stop = queue.stop, broken = queue.broken, red = redOnMain(store);
   return [
     ...store.all("select * from decisions where answer is null and stage = 'owner' order by rowid").map((d) => decision(engine, d)),
+    ...openRequests(store).map(asked),
     ...(engine.cannotSave === null ? [] : [{
       id: "save", title: "This computer refuses to save work.", why: `So no agent starts, and finished work waits to be checked. Nothing is lost. Hamlet tried to save a file of its own, and this is the answer: ${brief(engine.cannotSave)}`, more: engine.cannotSave,
       choices: [{ label: "Ask what to repair", does: "The orchestrator says what refused it and what you can do.", recommended: true, say: `Hamlet tried to save a file of its own on this computer, and could not:\n${engine.cannotSave}\nTell me in plain words what refused it and what I can do about it.` }],
       otherwise: "Hamlet tries again every minute, and all of it goes on by itself once work can be saved.",
     }]),
     ...(stop === null ? [] : [{
-      id: "queue", title: "Finished work has stopped going live.", why: `Batch ${stop.batch} was tried ${some(stop.tries, "time", "times")}, and ${stop.why}. ${stop.landed ? "Its code is on main, but may not be live." : "None of it landed, and nothing is lost."}`, more: stop.more,
+      id: "queue", title: "Finished work has stopped going live.", why: `Batch ${stop.batch} was tried ${some(stop.tries, "time", "times")}, and ${stop.why}. ${stop.over ? "That is settled since, and only what comes after it still waits." : stop.landed ? "Its code is on main, but may not be live." : "None of it landed, and nothing is lost."}`, more: stop.more,
       choices: [
-        { label: "Try it again", does: stop.landed ? "Goes on from the step that failed." : "Tests the batch again, then puts it live.", recommended: true, tool: "resume_queue", args: {} },
-        ...(stop.state === "deploying" ? [{ label: "Skip this deploy", does: "The code stays on main and goes live with the next deploy.", tool: "skip_deploy", args: { batch: stop.batch } }] : []),
+        { label: stop.over ? "Go on" : "Try it again", does: stop.over ? "Finished work lands again." : stop.landed ? "Goes on from the step that failed." : "Tests the batch again, then puts it live.", recommended: true, tool: "resume_queue", args: {} },
+        ...(stop.state === "deploying" && !stop.over ? [{ label: "Skip this deploy", does: "The code stays on main and goes live with the next deploy.", tool: "skip_deploy", args: { batch: stop.batch } }] : []),
       ],
       otherwise: "Agents go on building, but nothing they finish goes live.",
     }]),
@@ -109,12 +139,13 @@ export function needs(engine: Engine, queue: Queue, sources?: Sources): Need[] {
       choices: [{ label: "Have it fixed", does: "An agent finds out why and repairs it.", recommended: true, say: `Main already fails these checks: ${red.join(", ")}. Start a task that finds out why and repairs it, and let it land first.` }],
       otherwise: stop === null ? "Finished work still lands and goes live. This card goes by itself once they pass on main." : "Landing has stopped, as the card beside this one says.",
     }]),
-    // The orchestrator is told first and usually settles it, so it is the owner's only once it has had its say, and not while it waits for a time it set.
-    ...store.all("select t.id, t.title, t.attempt, a.note from tasks t join attempts a on a.task = t.id and a.n = t.attempt where t.state = 'failed' and not exists (select 1 from effects e where e.kind = 'chat' and e.state != 'done') and not exists (select 1 from wakes w where w.task = t.id) order by t.id").map((t) => failed(engine, t)),
+    // The orchestrator is told first and usually settles it, so it is the owner's only once it has had its say, and not while it waits for a time it set or for what it asked the owner to do.
+    // The tasks come first, by tasks_left, since only a few of all that there are have failed.
+    ...store.all(`select t.id, t.title, t.attempt, a.note from tasks t cross join attempts a on a.task = t.id and a.n = t.attempt where t.state = 'failed' and t.state not in ('done', 'dropped') and t.attempt >= 0 and not exists (select 1 from effects where kind = 'chat' and ${LEFT}) and not exists (select 1 from wakes w where w.task = t.id) and not exists (select 1 from requests r where r.task = t.id and r.closed is null) order by t.id`).map((t) => failed(engine, t)),
     ...store.all("select c.*, t.title from cars c join tasks t on t.id = c.task where c.state = 'held' order by c.rowid").filter((c) => !beingSettled(engine, queue, c.task)).map((c) => held(engine, queue, c)),
     ...queue.stuck().map(ejected),
-    ...store.all("select id, note from batches where note like 'its slow checks never finished%' order by id desc limit 3").map((b) => ({
-      id: `slow:${b.id}`, title: `Batch ${b.id} is live, but its longest tests never finished.`, why: "So nobody knows yet whether it broke something they would have caught.", more: b.note,
+    ...store.all("select id, coalesce(proof, note) note from batches where coalesce(proof, note) like 'its slow checks never finished%' order by id desc limit 3").map((b) => ({
+      id: `slow:${b.id}`, title: `Batch ${b.id} landed, but its longest tests never finished.`, why: "So nobody knows yet whether it broke something they would have caught.", more: b.note,
       choices: [{ label: "Have them run again", does: "An agent runs them on main and fixes what fails.", recommended: true, say: `Batch ${b.id} landed, but its slow checks never finished. Start a task that runs them on current main and repairs whatever fails.` }],
       otherwise: "The next batch that touches the same code runs them anyway.",
     })),

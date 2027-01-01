@@ -9,10 +9,20 @@ export type Piece = Readonly<{
   parent: string | null; parked: boolean; deps: readonly Readonly<{ id: string; open: boolean }>[];
   /** For an item whose parent is not open: what is above it, the nearest first, up to the first open one or the top. */
   above?: readonly Readonly<{ id: string; deferred: boolean }>[];
+  /** Whether it has a part that is not closed, one that is set aside too. */
+  split?: boolean;
+  /** The part of the app it is about, such as Shop/Basket. It is known only while an area is one (sources.ts). */
+  part?: string;
 }>;
 /** `behind` counts the open work that waits on it, near or far. `opens` is how much of that could start once it is done. */
 export type Next = Readonly<{ area: string | null; id: string; title: string; behind: number; opens: number; priority: number; started: string | null; labels: readonly string[] }>;
 
+/** How an area names a part of the app in place of an item: it holds all open work that the board sorts there (app-map.ts), also what comes in later. */
+export const PART = "part:";
+export const partOf = (item: string): string | null => (item.startsWith(PART) ? item.slice(PART.length) : null);
+/** The end of a part's name that leaves its smaller parts out, so that only what is about it as a whole is meant. */
+export const ALONE = "/-";
+export const holdsPart = (part: string, at: string | null | undefined): boolean => (part.endsWith(ALONE) ? at === part.slice(0, -ALONE.length) : at === part || at?.startsWith(`${part}/`) === true);
 export type Area = Readonly<{ name: string; items: readonly string[]; by: string | null }>;
 export type Order = Readonly<{ next: Next[]; held: number; waiting: number; areas: Readonly<{ name: string; by: string | null; left: number }>[] }>;
 
@@ -31,8 +41,8 @@ export function rejoined(pieces: readonly Piece[]): Piece[] {
     the first area's first, and only what waits inside that area counts. Every walk is a loop, so neither a long chain nor a ring ends it. */
 export const ranked = (pieces: readonly Piece[], areas: readonly Area[] = []): Order => placed(pieces, areas).order;
 
-/** The same, with the place in `areas` that each open item without parts counts in, or -1, and for each area all that is in it or that it waits for. */
-export function placed(pieces: readonly Piece[], areas: readonly Area[] = []): Readonly<{ order: Order; at: ReadonlyMap<string, number>; holds: readonly ReadonlySet<string>[] }> {
+/** The same, with the place in `areas` that each open item without parts counts in, or -1, and for each area all that is in it, and that with what it waits for. */
+export function placed(pieces: readonly Piece[], areas: readonly Area[] = []): Readonly<{ order: Order; at: ReadonlyMap<string, number>; inside: readonly ReadonlySet<string>[]; holds: readonly ReadonlySet<string>[] }> {
   const byId = new Map(pieces.map((p) => [p.id, p])), kids = new Map<string, string[]>(), waits = new Map<string, string[]>();
   const add = (to: Map<string, string[]>, key: string, id: string): unknown => to.set(key, [...(to.get(key) ?? []), id]);
   for (const p of pieces) {
@@ -45,7 +55,8 @@ export function placed(pieces: readonly Piece[], areas: readonly Area[] = []): R
     return up;
   };
   const blockers = (id: string): Set<string> => new Set(line(id).flatMap((p) => p.deps.filter((d) => d.open).map((d) => d.id)));
-  const leaf = (p: Piece): boolean => !kids.has(p.id);
+  // One whose parts are all put off is no work itself either: that is in those, for when they are taken up again.
+  const leaf = (p: Piece): boolean => !kids.has(p.id) && !p.split;
   const behind = (from: string): Set<string> => {
     const freed = new Set<string>(), closed = new Set<string>(), toClose = [from];
     while (toClose.length > 0) {
@@ -74,7 +85,9 @@ export function placed(pieces: readonly Piece[], areas: readonly Area[] = []): R
     return done;
   };
   const inside = areas.map((a) => {
-    const all = new Set<string>();
+    const named = a.items.flatMap((i) => partOf(i) ?? []);
+    // An epic may be about one part and a piece of it about another, so a part holds the pieces that are sorted there and nothing by their epic.
+    const all = new Set(named.length === 0 ? [] : pieces.filter((p) => leaf(p) && named.some((n) => holdsPart(n, p.part))).map((p) => p.id));
     // A chosen epic may itself be closed with open work left under it.
     for (const more = [...a.items, ...pieces.filter((p) => p.above?.some((up) => a.items.includes(up.id))).map((p) => p.id)]; more.length > 0;) {
       const id = more.pop()!;
@@ -99,7 +112,7 @@ export function placed(pieces: readonly Piece[], areas: readonly Area[] = []): R
     };
   }).sort((a, b) => at.get(a.id)! - at.get(b.id)! || b.behind - a.behind || b.opens - a.opens || a.priority - b.priority || Number(b.started !== null) - Number(a.started !== null) || (a.id < b.id ? -1 : 1));
   const holds = inside.map((all) => new Set([...all, ...[...reach].filter(([, freed]) => [...freed].some((id) => all.has(id))).map(([id]) => id)]));
-  return { at, holds, order: { next, held: free.length - able.length, waiting: work.length - free.length, areas: areas.map((a, i) => ({ name: a.name, by: a.by, left: work.filter((p) => at.get(p.id) === i).length })) } };
+  return { at, inside, holds, order: { next, held: free.length - able.length, waiting: work.length - free.length, areas: areas.map((a, i) => ({ name: a.name, by: a.by, left: work.filter((p) => at.get(p.id) === i).length })) } };
 }
 
 /** What is in each area, by the area's own items, so that a new order holds at once and only a new area has to be read. `asked` are

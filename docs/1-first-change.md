@@ -87,7 +87,7 @@ The practice project is in `~/Hamlet/practice`. Its "GitHub" is a folder beside 
 
 > Add a page to order a cake, opening hours on the front page, and a footer with links on both. Show me the plan first.
 
-"Show me the plan first" makes Hamlet stop before it builds. Open **Swarms** to see the plan, and press **Start it** when you like it.
+"Show me the plan first" makes Hamlet stop before it builds. Open **Work**, then **Swarms**, to see the plan, and press **Start it** when you like it.
 
 ![A plan of two tasks, where the second waits for the first, with a Start it button](images/swarm-plan.png)
 

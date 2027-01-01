@@ -1,15 +1,17 @@
 // Where work comes from besides the owner's own words: the bead tracker and GitHub's pull requests. Each is one adapter with
 // the same face, so the rest of the harness never asks which one it has. Telling a source what happened is an effect,
 // so it is retried and happens once.
+import { inTurns } from "./alike.ts";
 import { overview, type Hand, type Overview, type Part } from "./areas.ts";
 import type { Engine } from "./engine.ts";
 import { Refused } from "./engine.ts";
 import { cleanEnv, run } from "./exec.ts";
 import { ON_GITHUB } from "./github-login.ts";
+import { takesIn, toWrite, withTakenIn } from "./parts.ts";
 import { issues } from "./issues.ts";
 import { oddSource, type TaskPlan } from "./plan.ts";
 import { looseEnds, type LooseEnd } from "./loose-ends.ts";
-import { focusFirst, keyOf, NOTHING, placed, ranked, rejoined, type Area, type Inside, type Order, type Piece } from "./order.ts";
+import { ALONE, focusFirst, keyOf, NOTHING, PART, partOf, placed, ranked, rejoined, type Area, type Inside, type Order, type Piece } from "./order.ts";
 import type { Project } from "./project.ts";
 import type { Queue } from "./queue.ts";
 import type { Repo } from "./repo.ts";
@@ -23,17 +25,23 @@ export type Item = Readonly<{ id: string; title: string; body: string; note: str
 export type Page = Readonly<{ items: Item[]; total: number; lacks: string | null }>;
 /** What became of one of several items: whether it was done, and in words what happened. */
 export type Settled = Readonly<{ number: string; ok: boolean; said: string }>;
+/** One item of the whole list, open or closed, with all its words. `live` is whether it was closed because its work went live, and `touched` when anything of it last changed. */
+export type Listed = Readonly<{ id: string; title: string; text: string; status: string; parent: string | null; closedAt: number | null; live: boolean; epic?: boolean; labels?: readonly string[]; touched?: number | null }>;
+/** One item taken into another (combine.ts): what the one that stays is told, in one comment or several, what the one that goes is told, and which item is to wait on which from now on. */
+export type Merge = Readonly<{ words: readonly string[]; note: string; links: readonly (readonly [waits: string, on: string])[]; priority?: number }>;
 export type NewItem = Readonly<{ kind: string; title: string; body: string; label: string }>;
 export type Finished = Readonly<{ id: string; title: string; at: number }>;
 export type News = "started" | "landed";
 /** How an item leaves the work: decided against or put off (shelf.ts), or done (finish.ts). */
 export type Shelving = "close" | "park" | "later" | "done";
-/** An item with what decides whether it may leave the work. */
-export type Whole = Readonly<{ id: string; title: string; status: string; text: string; openParts: readonly Readonly<{ id: string; status: string }>[]; closed?: string | null }>;
+/** An item with what decides whether it may leave the work. `own` are its own words, and `text` holds those with what came into it since (parts.ts). */
+export type Whole = Readonly<{ id: string; title: string; status: string; text: string; own?: string; openParts: readonly Readonly<{ id: string; status: string }>[]; closed?: string | null; priority?: number }>;
 export interface Source {
   readonly name: string;
   /** How one of its items looks when someone writes it, as a pattern. What it matches is what `get` takes. */
   readonly mark: string;
+  /** The id in what someone wrote for one of its items, or null, for a source whose items are written otherwise than its ids. */
+  id?(written: string): string | null;
   /** What could be worked on now. */
   list(): Promise<Item[]>;
   /** The same for the page, with what only the page shows. */
@@ -50,6 +58,11 @@ export interface Source {
   pieces?(climb?: boolean): Promise<Piece[]>;
   /** These items and all that is inside them, near or far, open or closed. */
   inside?(ids: readonly string[]): Promise<Part[]>;
+  /** Every item there is, open or closed, so that they can be compared (gather.ts). */
+  everything?(): Promise<Listed[]>;
+  /** Takes one item into another that stays open, and takes it out again. What the first asked for stands on the second, and nothing is deleted. */
+  combine?(keep: string, gone: string, merge: Merge): Promise<void>;
+  split?(keep: string, gone: string, merge: Merge): Promise<void>;
   /** Nothing of it is offered as next work until the owner has chosen areas, since each item started uses the owner's plan. */
   readonly asksFirst?: boolean;
   /** Its items that hold these words, open or closed. */
@@ -69,23 +82,71 @@ export type Exec = (command: string, args: readonly string[], cwd: string) => Pr
 
 /** Runs a source's own CLI, with the sign-in it already has. */
 export const cli: Exec = async (command, args, cwd) => {
-  const ran = await run(command, args, { cwd, env: { ...cleanEnv(), ...(process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}) }, signal: AbortSignal.timeout(60_000), keep: 30_000_000 });
+  const ran = await run(command, args, { cwd, env: { ...cleanEnv(), ...(process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}) }, signal: AbortSignal.timeout(60_000), keep: 500_000_000 });
   if (ran.code !== 0) throw new Error(`${command} ${args.slice(0, 2).join(" ")}: ${ran.out.trim().slice(-500) || "it did not answer"}`);
   return ran.stdout;
 };
 
-/** A CLI's JSON, past any log lines it prints before it. */
+/** Where a CLI's JSON begins, past any log lines it prints before it. Such a line can begin with a bracket too. */
+function begin(out: string): number {
+  const at = out.search(/^(?:\[\s*[\]{]|\{)/m);
+  return at < 0 ? out.search(/^\[/m) : at;
+}
+/** A CLI's JSON. */
 function json(out: string): any {
-  const at = out.search(/^[[{]/m);
+  const at = begin(out);
   if (at < 0) throw new Error(`that was not JSON: ${out.slice(0, 200)}`);
   return JSON.parse(out.slice(at));
 }
 
+/** The same for a list that may be very long, one item at a time and a little of it at once, since to read a hundred thousand in one go holds everything else up for half a second. */
+export function eachIn<T>(out: string, each: (item: any) => T): Promise<T[]> {
+  const from = begin(out), list = /\[|\{\s*(?:"\w+"\s*:\s*(?:-?\d+|true|false|null|"[^"\\]*")\s*,\s*)*"issues"\s*:\s*\[/y;
+  list.lastIndex = Math.max(0, from);
+  return inTurns((function* (): Generator<void, T[]> {
+    const all: T[] = [], begins = from >= 0 && list.test(out) ? list.lastIndex : -1, mark = /["{}\]]/g;
+    let open = 0, at = 0;
+    for (mark.lastIndex = begins; begins >= 0;) {
+      const sign = mark.exec(out)?.[0], here = mark.lastIndex;
+      if (sign === "{" && open++ === 0) at = here - 1;
+      else if (sign === "}" && --open === 0) all.push(each(JSON.parse(out.slice(at, here)))), yield;
+      else if (sign === "]" && open === 0 && all.length > 0) return all;
+      else if (sign === '"') mark.lastIndex = ends(out, here);
+      else if (sign === undefined || (sign === "]" && open === 0)) break;
+    }
+    // It is no plain list of items, or an empty one, so it is read whole, or it says itself what is wrong with it.
+    const whole = json(out);
+    return (whole.issues ?? whole).map(each);
+  })());
+}
+/** Where a text in quotes ends that begins here. */
+function ends(out: string, from: number): number {
+  for (let at = out.indexOf('"', from); at >= 0; at = out.indexOf('"', at + 1)) {
+    let back = at;
+    while (out[back - 1] === "\\") back--;
+    if ((at - back) % 2 === 0) return at + 1;
+  }
+  return out.length;
+}
+
+/** How many calls of br that read a part of a long list run at once. */
+const SIDE_BY_SIDE = 6;
 /** The links that hold a bead until the other closes. The rest only relate two. */
 const HOLDS = ["blocks", "waits-for", "conditional-blocks"];
 
+/** What a bead's reason begins with when its work went live. One is also closed as a duplicate, as dropped or as covered elsewhere. */
+const LIVE = /^\s*(landed|shipped|deployed|live|merged|fixed(?!\s+by\b))\b/i;
+/** All that a bead says of the work it asks for. Each of its fields is under a heading of its own, so that none counts as a part of what the one before it ends with, such as Out of scope. */
+const said = (b: any): string => [b.description, ...([["Done when", b.acceptance_criteria], ["Design", b.design], ["Notes", b.notes]] as const).map(([name, words]) => (words ? `# ${name}\n\n${words}` : ""))].filter(Boolean).join("\n\n");
+
 export function beads(cwd: string, exec: Exec = cli): Source {
-  const item = (b: any): Item => ({ id: b.id, title: b.title, body: b.description ?? "", note: `${b.issue_type ?? "task"}, priority ${b.priority ?? "not set"}`, url: null });
+  const item = (b: any): Item => ({ id: b.id, title: b.title, body: withTakenIn(b.description ?? "", b.comments ?? []), note: `${b.issue_type ?? "task"}, priority ${b.priority ?? "not set"}`, url: null });
+  /** All that br tells of each of these, a few hundred to a call. */
+  const full = async (ids: readonly string[]): Promise<any[]> => {
+    const calls = Array.from({ length: Math.ceil(ids.length / 500) }, (_, i) => ids.slice(i * 500, (i + 1) * 500)).entries(), got: any[][] = [];
+    await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => { for (const [i, some] of calls) got[i] = await eachIn(await exec("br", ["show", ...some, "--json"], cwd), (b) => b); }));
+    return got.flat();
+  };
   return {
     name: "bead",
     trailer: "Bead",
@@ -115,15 +176,13 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       const open = (links: any[], holds: boolean): object[] => (links ?? []).filter((d) => (holds ? HOLDS.includes(d.dependency_type) : d.dependency_type === "parent-child") && !["closed", "tombstone"].includes(d.status)).map((d) => ({ id: d.id, title: d.title, status: d.status }));
       return {
         id: b.id, title: b.title, type: b.issue_type, status: b.status, priority: b.priority, assignee: b.assignee ?? null, updated: b.updated_at, labels: b.labels ?? [], parent: b.parent ?? null,
-        waitsOn: open(b.dependencies, true), openParts: open(b.dependents, false), text: [b.description, ...([["Done when", b.acceptance_criteria], ["Design", b.design], ["Notes", b.notes]] as const).map(([name, words]) => (words ? `${name}:\n${words}` : ""))].filter(Boolean).join("\n\n"),
+        waitsOn: open(b.dependencies, true), openParts: open(b.dependents, false), text: withTakenIn(said(b), b.comments ?? []), own: said(b),
         comments: (b.comments ?? []).map((c: any) => ({ at: c.created_at, by: c.author, text: c.text })), closed: b.close_reason ?? null,
       };
     },
-    // Its list leaves out the links, so each bead is shown too, a few hundred to a call.
+    // Its list leaves out the links, so each bead is shown too.
     pieces: async (climb = true) => {
-      const listed = json(await exec("br", ["list", "--status", "open", "--status", "in_progress", "--limit", "0", "--json"], cwd));
-      const ids: string[] = (listed.issues ?? listed).map((b: any) => b.id), calls = Array.from({ length: Math.ceil(ids.length / 500) }, (_, i) => ids.slice(i * 500, (i + 1) * 500));
-      const shown = (await Promise.all(calls.map(async (some) => json(await exec("br", ["show", ...some, "--json"], cwd))))).flat();
+      const ids = await eachIn<string>(await exec("br", ["list", "--status", "open", "--status", "in_progress", "--limit", "0", "--json"], cwd), (b) => b.id), shown = await full(ids);
       if (shown.length < ids.length) throw new Error(`br showed ${shown.length} of ${ids.length} beads, so their order cannot be told`);
       // A parent that is not open is not in the list. What is above it is asked for a level at a time, so its open parts keep their epic.
       const open = new Set(ids), up = new Map<string, any>();
@@ -146,6 +205,7 @@ export function beads(cwd: string, exec: Exec = cli): Source {
         parked: (b.dependencies ?? []).some((d: any) => d.dependency_type === "parent-child" && d.status === "deferred"),
         deps: (b.dependencies ?? []).filter((d: any) => HOLDS.includes(d.dependency_type)).map((d: any) => ({ id: d.id, open: !["closed", "tombstone"].includes(d.status) })),
         ...(b.parent && up.has(b.parent) ? { above: above(b) } : {}),
+        ...((b.dependents ?? []).some((d: any) => d.dependency_type === "parent-child" && !["closed", "tombstone"].includes(d.status)) ? { split: true } : {}),
       }));
     },
     inside: async (ids) => {
@@ -158,10 +218,40 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       }
       return [...parts.values()];
     },
-    // A bead is also closed as a duplicate, as dropped or as covered elsewhere: only one that says it went live counts. An
-    // epic closes with its last piece, which is already here.
+    everything: async () => {
+      const late: string[] = [];
+      const all = await eachIn(await exec("br", ["list", "--all", "--limit", "0", "--json"], cwd), (b): Listed | null => (!["open", "in_progress", "closed", "tombstone"].includes(b.status) && b.parent === undefined && late.push(b.id), b.status === "tombstone" ? null : { id: b.id, title: b.title, text: said(b), status: b.status, parent: b.parent ?? null, closedAt: b.closed_at ? Date.parse(b.closed_at) : null, live: b.status === "closed" && LIVE.test(b.close_reason ?? ""), epic: b.issue_type === "epic", labels: b.labels ?? [], touched: b.updated_at ? Date.parse(b.updated_at) : null }));
+      // The list says of none what it is a part of. The open ones are shown anyway (pieces), and of those put off it is asked here. Without it, parts of one epic are only held for more alike than they are.
+      const over = new Map((await full(late).catch(() => [])).map((b) => [b.id, b.parent ?? null]));
+      return all.filter((b) => b !== null).map((b) => (over.has(b.id) ? { ...b, parent: over.get(b.id) } : b));
+    },
+    // The words go first, so that whatever stops it half way loses none of them. All of it can be asked for again: a link that is there is passed over by br, and the words are written once.
+    combine: async (keep, gone, { words, note, links, priority }) => {
+      const [bead] = [json(await exec("br", ["show", keep, "--json"], cwd))].flat();
+      for (const some of toWrite(bead?.comments ?? [], gone, words)) await exec("br", ["comments", "add", keep, some], cwd);
+      for (const [waits, on] of links) await exec("br", ["dep", "add", waits, on, "--type", "blocks", "--actor", "harness"], cwd);
+      if (priority !== undefined) await exec("br", ["update", keep, "--priority", String(priority), "--actor", "harness"], cwd);
+      await exec("br", ["comments", "add", gone, note], cwd);
+      await exec("br", ["close", gone, "--reason", note, "--actor", "harness", "--force"], cwd);
+    },
+    // It is opened first, so that whatever stops this half way leaves no work in neither of them. What is done already is passed over, so that it can be asked for again.
+    split: async (keep, gone, { words, note, links, priority }) => {
+      const shown = async (id: string): Promise<any> => [json(await exec("br", ["show", id, "--json"], cwd))].flat()[0], [home, guest] = [await shown(keep), await shown(gone)];
+      if (guest?.status === "closed") await exec("br", ["reopen", gone, "--actor", "harness"], cwd);
+      for (const [waits, on] of links) {
+        const kinds: string[] = ((await shown(waits))?.dependencies ?? []).filter((d: any) => d.id === on).map((d: any) => d.dependency_type), link = (...how: string[]): Promise<string> => exec("br", ["dep", ...how, "--actor", "harness"], cwd);
+        if (!kinds.includes("blocks")) continue;
+        // Only a newer br takes the kind of link to remove. An older one takes away all there are between the two, so the others are set again.
+        if (kinds.length === 1) await link("remove", waits, on);
+        else await link("remove", waits, on, "--type", "blocks").catch(async () => { await link("remove", waits, on); for (const kind of kinds) if (kind !== "blocks") await link("add", waits, on, "--type", kind); });
+      }
+      if (priority !== undefined) await exec("br", ["update", keep, "--priority", String(priority), "--actor", "harness"], cwd);
+      await exec("br", ["comments", "add", gone, note], cwd);
+      if (takesIn(home?.comments ?? [], gone)) for (const some of words) await exec("br", ["comments", "add", keep, some], cwd);
+    },
+    // Only one that says it went live counts. An epic closes with its last piece, which is already here.
     finished: async (since) => json(await exec("br", ["list", "--status", "closed", "--sort", "updated_at", "--limit", "4000", "--json"], cwd))
-      .filter((b: any) => b.issue_type !== "epic" && /^\s*(landed|shipped|deployed|live|merged|fixed(?!\s+by\b))\b/i.test(b.close_reason ?? ""))
+      .filter((b: any) => b.issue_type !== "epic" && LIVE.test(b.close_reason ?? ""))
       .map((b: any) => ({ id: b.id, title: b.title, at: Date.parse(b.closed_at) }))
       .filter((b: Finished) => b.at >= since).sort((a: Finished, b: Finished) => b.at - a.at),
     // It is claimed as it is made, so nobody else picks it up first.
@@ -223,7 +313,16 @@ export function pulls(cwd: string, exec: Exec = cli): Source {
   };
 }
 
+/** What is being done with the work of a task, by its state and that of its car, or null when nothing is yet. */
+export const handOf = (state: string, car: string | null): Hand | null => (["running", "checking", "waiting"].includes(state) ? "going" : state === "done" && ["queued", "batched", "landed"].includes(car ?? "") ? "built" : state === "open" && car === null ? null : "stuck");
+
 const GROUPS: Readonly<Record<string, string>> = { issue: "Issues", bead: "Beads", pull: "Pull requests" };
+
+/** What the board knows of the parts of the app (app-map.ts), for an area that is one: where each item is, all that is in some of them, and whether there is such a part. */
+export type Mapped = Readonly<{ at(open?: readonly string[]): Promise<ReadonlyMap<string, string>>; inside(parts: readonly string[]): Promise<Part[]>; has(part: string): Promise<boolean> }>;
+/** What a part is called where nothing around says what it is in. */
+export const calledPart = (part: string): string => (part.endsWith(ALONE) ? `${part.slice(0, -ALONE.length)} in general` : part.split("/").at(-1)!);
+const ofApp = (area: Area): boolean => area.items.some((i) => partOf(i) !== null);
 
 export class Sources {
   private readonly made: ReadonlyMap<string, Source>;
@@ -233,6 +332,10 @@ export class Sources {
   private readonly repo: Repo;
   private readonly project: Project;
   private readonly exec: Exec;
+  /** Whether something was sorted into another part of the app since the areas were read last. */
+  private moved = false;
+  /** It reads the tracker through here itself, so it is set once it is there (service.ts). */
+  map: Mapped | null = null;
 
   constructor(engine: Engine, queue: Queue, repo: Repo, exec: Exec = cli) {
     this.engine = engine;
@@ -270,6 +373,29 @@ export class Sources {
     return JSON.parse(this.store.setting("areas") ?? "[]");
   }
 
+  /** The open items with the part of the app that each is about. Without an area that is one nobody needs to know it, and nothing is sorted. */
+  async parted(pieces: Piece[]): Promise<Piece[]> {
+    if (this.map === null || !this.areas().some(ofApp)) return pieces;
+    const at = await this.map.at(pieces.map((p) => p.id));
+    return pieces.map((p) => (at.has(p.id) ? { ...p, part: at.get(p.id)! } : p));
+  }
+
+  /** Keeps the owner's areas right when the app's parts are others than before. `now` says what a part is called since, which is nothing when nobody can tell: then the area stays as it is, holds no
+      work, and the page says so. What two areas would both be since stands with the first. */
+  partsBecame(now: (part: string) => string | null): void {
+    const areas = this.areas(), had = new Set<string>();
+    const next = areas.map((a) => {
+      const items = a.items.map((i) => { const was = partOf(i), is = was === null ? null : now(was); return is === null ? i : `${PART}${is}`; }).filter((i) => !had.has(i) && had.add(i)), was = partOf(a.items[0]), is = partOf(items[0] ?? "");
+      return { ...a, items, name: was !== null && is !== null && a.name === calledPart(was) ? calledPart(is) : a.name };
+    }).filter((a) => a.items.length > 0);
+    if (JSON.stringify(next) !== JSON.stringify(areas)) this.store.set("areas", JSON.stringify(next)), this.store.event("areas.set", "service", { areas: next, by: "harness" });
+  }
+
+  /** These items and all that is inside them, near or far, open or closed. */
+  inside(ids: readonly string[]): Promise<Part[]> {
+    return this.graph().inside!(ids);
+  }
+
   /** Whether there is a tracker that knows what waits on what, so that there can be areas at all. */
   get ordered(): boolean {
     return [...this.all.values()].some((s) => s.pieces);
@@ -282,18 +408,23 @@ export class Sources {
 
   /** How far each area is and each epic in it, and which epics are in none. */
   async overview(): Promise<Overview> {
-    const source = this.graph(), areas = this.areas(), prefix = `${source.name}:`, hands = new Map<string, Hand>();
-    for (const t of this.store.all("select t.source, t.state, c.state car from tasks t join swarms s on s.id = t.swarm left join cars c on c.task = t.id where t.source like ? and (t.state != 'dropped' or s.hidden = 'deleted') order by t.rowid", `${prefix}%`)) {
-      const hand: Hand | null = ["running", "checking", "waiting"].includes(t.state) ? "going" : t.state === "done" && ["queued", "batched", "landed"].includes(t.car) ? "built" : t.state === "open" && t.car === null ? null : "stuck";
-      if (hand !== null) hands.set(t.source.slice(prefix.length), hand);
-    }
-    const [pieces, parts] = await this.readAreas(source, areas);
+    const source = this.graph(), areas = this.areas(), hands = this.hands(source.name), [pieces, parts] = await this.readAreas(source, areas);
     return overview(areas, pieces, parts, hands, this.store.now());
   }
 
+  /** What this harness is doing with each item of a tracker that is not live yet. */
+  hands(name: string): ReadonlyMap<string, Hand> {
+    const prefix = `${name}:`, hands = new Map<string, Hand>();
+    for (const t of this.store.all("select t.source, t.state, c.state car from tasks t join swarms s on s.id = t.swarm left join cars c on c.task = t.id where t.source like ? and (t.state != 'dropped' or s.hidden = 'deleted') order by t.rowid", `${prefix}%`)) {
+      const hand = handOf(t.state, t.car);
+      if (hand !== null) hands.set(t.source.slice(prefix.length), hand);
+    }
+    return hands;
+  }
+
   private async readAreas(source: Source, areas: readonly Area[]): Promise<[Piece[], Part[]]> {
-    const asked = this.asked(source), [pieces, parts] = await Promise.all([this.pieces(source), source.inside!(areas.flatMap((a) => a.items))]);
-    const { holds } = placed(pieces, areas), kids = Map.groupBy(parts, (p) => p.parent);
+    const asked = this.asked(source), named = areas.flatMap((a) => a.items), [pieces, own, mapped] = await Promise.all([this.pieces(source), source.inside!(named.filter((i) => partOf(i) === null)), this.map?.inside(named.flatMap((i) => partOf(i) ?? [])) ?? []]);
+    const parts = [...own, ...mapped], { holds } = placed(pieces, areas), kids = Map.groupBy(parts, (p) => p.parent), wanted = new Set(asked);
     const inside = areas.map((area, i): [string, string[]] => {
       const all = new Set(holds[i]);
       // Closed items too: they say what area the rest of their swarm is in.
@@ -301,13 +432,19 @@ export class Sources {
         const id = more.pop()!;
         if (!seen.has(id)) (seen.add(id), all.add(id), more.push(...(kids.get(id) ?? []).map((p) => p.id)));
       }
-      return [keyOf(area), [...all].map((id) => `${source.name}:${id}`)];
+      const ids = [...all].map((id) => `${source.name}:${id}`);
+      // A part of the app may hold thousands that are closed. Only what a task here finishes is ever looked for.
+      return [keyOf(area), ofApp(area) ? ids.filter((id) => wanted.has(id)) : ids];
     });
     this.store.set("areas.inside", JSON.stringify({ asked, areas: Object.fromEntries(inside) } satisfies Inside));
     return [pieces, parts];
   }
 
   private async pieces(source: Source): Promise<Piece[]> {
+    return this.parted(await this.unsorted(source));
+  }
+
+  private async unsorted(source: Source): Promise<Piece[]> {
     return rejoined(await source.pieces!(focusFirst(this.store)));
   }
 
@@ -316,21 +453,33 @@ export class Sources {
     return this.store.all("select distinct t.source from tasks t join swarms s on s.id = t.swarm where s.state = 'running' and t.state != 'dropped' and t.source like ?", `${source.name}:%`).map((t) => t.source as string);
   }
 
-  /** Reads what is in the areas when an area or a task's item is new, so that planned tasks start in the owner's order. */
-  async placeTasks(): Promise<void> {
+  /** Reads what is in the areas when an area or a task's item is new, so that planned tasks start in the owner's order. With `moved` something was sorted into another part of the app. */
+  async placeTasks(moved = false): Promise<void> {
     const areas = this.areas();
+    this.moved ||= moved;
     if (!this.ordered || areas.length === 0) return;
     const source = this.graph(), known: Inside = JSON.parse(this.store.setting("areas.inside") ?? "null") ?? NOTHING, seen = new Set(known.asked);
-    if (areas.some((a) => !Object.hasOwn(known.areas, keyOf(a))) || this.asked(source).some((s) => !seen.has(s))) await this.readAreas(source, areas);
+    if ((this.moved && areas.some(ofApp)) || areas.some((a) => !Object.hasOwn(known.areas, keyOf(a))) || this.asked(source).some((s) => !seen.has(s))) await this.readAreas(source, areas);
+    this.moved = false;
   }
 
   /** An item the tracker does not have is refused. */
   async setAreas(areas: readonly Area[], by = "owner"): Promise<void> {
     const source = this.graph(), wrong = areas.filter((a) => !a.name?.trim() || !Array.isArray(a.items) || a.items.length === 0 || (a.by && !/^\d{4}-\d\d-\d\d$/.test(a.by)));
     if (wrong.length > 0) throw new Refused(["each area has a name, its items, and a date as YYYY-MM-DD if it has one"]);
-    const items = areas.flatMap((a) => a.items), twice = items.find((id, i) => items.indexOf(id) !== i);
+    // Sorting comes first, as the areas may follow their parts by it.
+    if (areas.some(ofApp)) await this.map?.has("");
+    const held = this.store.setting("areas"), items = areas.flatMap((a) => a.items), twice = items.find((id, i) => items.indexOf(id) !== i), had = new Set(this.areas().flatMap((a) => a.items));
     if (twice) throw new Refused([`${twice} is in the list twice`]);
-    for (const id of items) await source.get(id);
+    if (areas.some((a) => a.items.length > 1 && ofApp(a))) throw new Refused(["a part of the app is an area by itself, so give each part, and what else goes with it, an area of its own, one after the other"]);
+    for (const id of items) {
+      const part = partOf(id);
+      if (part === null) await source.get(id);
+      // A part that is there no more stays until it is taken off, and holds up no other change.
+      else if (!had.has(id) && !(await this.map?.has(part))) throw new Refused([`there is no part ${part.slice(0, 80)} of the app. read_parts names them`]);
+    }
+    // They followed their parts while this was looked up, so what is given here may be called something else by now.
+    if (areas.some(ofApp) && this.store.setting("areas") !== held) return this.setAreas(areas, by);
     const kept = areas.map((a) => ({ name: a.name.trim(), items: a.items, by: a.by || null }));
     this.store.tx(() => (this.store.set("areas", JSON.stringify(kept)), this.store.event("areas.set", "service", { areas: kept, by })));
   }
@@ -358,6 +507,43 @@ export class Sources {
     const source = this.graph();
     return looseEnds(this.store, source.name, await this.pieces(source), this.areas());
   }
+
+  /** Whether a tracker here gives all its items at once, so that they can be compared (gather.ts), and whether all work has to be in one. */
+  get compares(): boolean {
+    return [...this.all.values()].some((s) => s.everything && s.pieces);
+  }
+  get tracks(): boolean {
+    return this.project.track !== null && this.project.track !== undefined;
+  }
+
+  /** Every item of the tracker, and the open ones with what waits on what. */
+  async everything(): Promise<Readonly<{ name: string; items: Listed[]; pieces: Piece[] }>> {
+    const source = this.comparer(), [items, pieces] = await Promise.all([source.everything!(), this.unsorted(source)]);
+    return { name: source.name, items, pieces };
+  }
+
+  private comparer(): Source {
+    const source = [...this.all.values()].find((s) => s.everything && s.pieces);
+    if (!source) throw new Refused(["no tracker here gives all its items at once, so they cannot be compared"]);
+    return source;
+  }
+
+  /** Whether the tracker can take one item into another, and what does it (combine.ts). */
+  get combines(): boolean {
+    return [...this.all.values()].some((s) => s.everything && s.pieces && s.combine && s.split && s.read);
+  }
+  /** The tracker's own id of what someone wrote for one of its items, such as bead:bd-12. What is none of them is refused. */
+  idOf(written: string, source = this.comparer()): string {
+    const bare = written.trim().replace(new RegExp(`^${source.name}:`), ""), id = source.id ? source.id(bare) : new RegExp(`^(?:${source.mark})$`).test(bare) ? bare : null;
+    if (id === null) throw new Refused([`${written.slice(0, 80)} is not one of its items`]);
+    return id;
+  }
+
+  toCombine = async (id: string): Promise<Whole & Readonly<{ comments?: readonly Readonly<{ at: string; by: string | null; text: string; outsider?: true }>[] }>> => (await this.read([id], this.comparer()))[0];
+  /** Writes words on one of the items that are compared. */
+  tell = (id: string, words: string): Promise<void> => this.comparer().note!(id, words);
+  combine = (keep: string, gone: string, merge: Merge): Promise<void> => this.comparer().combine!(keep, gone, merge);
+  split = (keep: string, gone: string, merge: Merge): Promise<void> => this.comparer().split!(keep, gone, merge);
 
   /** Adds work that began here to the tracker, and gives what its last task's source is to be. */
   async file(kind: string, title: string, body: string, owner: string): Promise<string> {
@@ -483,9 +669,8 @@ export class Sources {
   }
 
   /** One item to read, with its change when it has one. */
-  async item(name: string, id: string): Promise<object> {
-    const source = this.source(name);
-    if (!new RegExp(`^(?:${source.mark})$`).test(id)) throw new Refused([`${id.slice(0, 80)} is not one of these`]);
+  async item(name: string, written: string): Promise<object> {
+    const source = this.source(name), id = this.idOf(written, source);
     const [item, patch] = await Promise.all([source.get(id), source.patch?.(id) ?? (source.trailer ? this.repo.told(source.trailer, id) : undefined)]);
     return { ...item, files: patch ? this.repo.files(patch) : null };
   }
@@ -516,10 +701,8 @@ export class Sources {
 
   /** The tracker's items in full, a few at a time, so that what they say fits in one answer. */
   async read(ids: readonly string[], source = this.tracker()): Promise<Whole[]> {
-    const asked = ids.map((id) => id.replace(new RegExp(`^${source.name}:`), "")), odd = asked.filter((id) => !new RegExp(`^(?:${source.mark})$`).test(id));
-    if (odd.length > 0) throw new Refused(odd.map((id) => `${id.slice(0, 80)} is not one of its items`));
-    if (asked.length === 0 || asked.length > 8) throw new Refused(["ask for 1 to 8 items at a time"]);
-    return Promise.all(asked.map((id) => source.read!(id)));
+    if (ids.length === 0 || ids.length > 8) throw new Refused(["ask for 1 to 8 items at a time"]);
+    return Promise.all(ids.map((id) => this.idOf(id, source)).map((id) => source.read!(id)));
   }
 
   /** Refuses tasks whose tracker item still waits on an open one, before anything starts on them. Being built on the task that finishes

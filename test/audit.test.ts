@@ -10,7 +10,7 @@ import { gather, openRecords } from "../src/audit/facts.ts";
 import { history, isApp } from "../src/audit/history.ts";
 import { facts, task } from "../src/audit/rule.ts";
 import { JUDGED } from "../src/audit/rules/past.ts";
-import { Audits } from "../src/audit/run.ts";
+import { Audits, escapedIn } from "../src/audit/run.ts";
 import { Store } from "../src/store.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, T0 = Date.parse("2026-01-01T00:00:00Z"), command = join(import.meta.dirname, "../src/audit/audit.ts");
@@ -54,6 +54,7 @@ before(() => {
   on(HOUR + 12_000, "checks.ended", "s/next#1:check:2", { ok: false, failures: ["x"] }), on(HOUR + 12_000, "attempt.failed", "s/next#1", { why: "it ran out of time" });
   on(HOUR + 20_000, "task.done", "s/next"), on(HOUR + 20_000, "car.joined", "s/next", { held: false }), on(2 * HOUR, "car.live", "s/next");
   on(3 * HOUR, "swarm.created", "q", { tasks: ["mend"] }), on(3 * HOUR, "task.ready", "q/mend"), step("q/mend#1:turn:1", "turn", 3 * HOUR, HOUR, 300), on(5 * HOUR, "car.live", "q/mend");
+  on(10 * HOUR, "item.advised", "service", { tokens: 50 });
   on(4 * DAY, "worker.turn", "q/mend#1", { tokens: 100, fresh: 20, said: 5 }), step("chat:1", "chat", 4 * DAY, 10, 400);
   store.close();
 });
@@ -114,6 +115,7 @@ test("the facts: time counted once, each setback until the next step, and a ques
   assert.equal(next.time.others.wait, HOUR, "it waited for what it builds on");
   for (const t of got.finished) assert.equal(Object.values(t.time).reduce((n, p) => n + p.wait + p.work, 0), t.live - t.made, `${t.id}: no moment is lost or counted twice`);
   assert.deepEqual([next.once, got.finished[0].once, next.tokens, got.landings], [false, true, 400, null]);
+  assert.equal(got.tokens.reviewing, 50, "what was read to say how two items differ counts too");
 });
 
 test("the command: the same records and span give the same bytes, nothing is written, and the text says the same", () => {
@@ -121,8 +123,9 @@ test("the command: the same records and span give the same bytes, nothing is wri
   assert.equal(one, two);
   assert.ok(readFileSync(db).equals(was));
   assert.deepEqual(readdirSync(join(dir, "work")), ["harness.db"], "no file is left beside the records");
-  assert.deepEqual(a.figures.map((f: any) => [f.key, f.value === null ? null : Math.round(f.value * 100) / 100, f.of, f.few]), [["quality", 50, 2, true], ["speed", 2 * HOUR, 3, true], ["cost", 400, 3, true], ["rework", 0.67, 3, true]]);
+  assert.deepEqual(a.figures.map((f: any) => [f.key, f.value === null ? null : Math.round(f.value * 100) / 100, f.of, f.few]), [["quality", 50, 2, true], ["speed", 2 * HOUR, 3, true], ["cost", 416.67, 3, true], ["rework", 0.67, 3, true]]);
   assert.deepEqual(a.bugs, [{ fix: "q/mend", from: "s/new", title: "mend", of: "new" }]);
+  assert.deepEqual(escapedIn(a), { from: Date.parse(a.from), to: Date.parse(a.to), bugs: ["s/new"] }, "a bug is laid at the task that brought it, and not at its mend");
   assert.match(text, /^Only 3 tasks finished in this time, too few to say what matters most\./);
   assert.match(text, /Quality: at least 50\.0 for every 100 changes \(too few to go by\)/);
 });
@@ -131,6 +134,7 @@ test("nothing finished, and no history, are said and never shown as zero", () =>
   const a = audit(facts({ landings: null }));
   assert.deepEqual(a.figures.map((f: any) => f.value), [null, null, null, null]);
   assert.deepEqual([a.first, a.finished], [[], 0]);
+  assert.deepEqual([escapedIn(a), escapedIn(null)], [null, null]);
   assert.throws(() => openRecords(join(dir, "none.db"), 0));
 });
 

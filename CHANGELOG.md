@@ -2,6 +2,63 @@
 
 Every update of Hamlet, the newest first. To get the newest, open **Update Hamlet** in [When something is wrong](docs/7-problems.md).
 
+## 0.8 · January 1, 2027
+
+**New**
+
+- **[Clean up duplicate issues](docs/2-everyday-use.md#issues-that-look-alike), by what they mean.** Two issues can ask for the same thing in quite different words, and then it gets built twice. Hamlet looks through all your open issues and lists those that look like the same work. You find them on **Work**, under **To sort**.
+  - **How it finds them:** it compares their words, the files and functions they touch, and what they mean. A small model works out the meaning on your own computer. Hamlet fetches it once, 38 MB.
+  - **With or without a key:** none of this needs one. Without a key, issues that are close only in meaning come up when you search, and are not listed as duplicates. If you keep an [OpenRouter key](docs/6-safety-and-cost.md#what-leaves-your-computer), the text of two issues that come close goes there, and a second small model says how likely it is that they are the same. The likely ones go on the list too.
+  - **Compare** puts two issues side by side, in plain words written by your own Claude or Codex: how they differ, what only one asks for, and what both do.
+  - **Combine** keeps one issue open that asks for each thing once. You choose what comes along, also from two issues that only partly ask for the same. The others are closed with a note that says where they went.
+  - **Undo** takes it back. Nothing is deleted, and nothing is combined without your yes.
+  - **Before new work:** Hamlet stops before it writes down or plans something your issues ask for already, and says which one it is.
+- **[A board of all your work](docs/2-everyday-use.md#the-board).** **Board**, on **Work**, shows every issue by where it stands: Later, Up next, Building, Landing or Live. It is sorted by the parts of your app, and one square is one issue, so you see at a glance where the work piles up. Drag a part or a single issue into **Up next**, and Hamlet works in that order. What has to be done first is taken first. The parts are the folders of your code until you ask Hamlet to name them the way you see them on the screen.
+- **[A phone check for every screen](docs/2-everyday-use.md#a-task).** A page can look fine on a wide screen and be broken on a phone. So Hamlet measures each screen an agent looks at, at the width of a phone. A change that makes the page slide sideways, or squeezes a name to a letter or two, is mended before it goes on. Words cut off at the side and buttons out of reach are pointed out to the agent.
+- **Find out what makes Hamlet better, on your own project.** You no longer have to guess whether a rule, a reviewer or a new model is worth its cost. Each of these asks you on **Progress** before it uses a model for it, says what it may use at most, and stops there.
+  - [Test a part](docs/2-everyday-use.md#test-the-parts-of-hamlet): every second task goes without one rule or reviewer, or has a new idea, and Hamlet says what got better or worse. **Parts of Hamlet** lists what each one prevents, costs and catches.
+  - [Do past work again](docs/9-make-it-yours.md#try-a-change-on-past-work): two versions of Hamlet, or Hamlet and Claude Code alone, do tasks you accepted before. The tests you accepted then say which is better.
+  - [Try a new model](docs/2-everyday-use.md#when-a-new-model-comes-out) on past work beside the one in use. Hamlet says whether to switch and at which effort, and never switches by itself.
+  - Try the reviewers on past changes with a known bug, or have finished tasks searched for ideas.
+- **[Hamlet can build a change to itself](docs/2-everyday-use.md#let-hamlet-build-a-change-to-itself).** Press **Build this** beside an idea on **Progress**. Hamlet builds it in a copy, runs its tests and has a second agent read it. Nothing changes until you press **Put it in**, and the page shows the way back.
+- **Learn from bugs that got past.** When a bug is repaired, its builder names the test that would have shown it, and Hamlet runs that test on the change that brought the bug, to see that it really would have. When one kind keeps coming back, Hamlet can build a check against it, which goes in only when you say yes. This is off at first. To switch it on, set `missed` under [`planning`](docs/5-settings.md) to a number of repairs a day.
+- `efforts` in harness.json sets [how hard each provider's builders think](docs/5-settings.md#agents-and-models).
+- **Progress** lists a new model, effort or version of Claude Code or Codex, and a new number of agents at once, among the changes by itself, with what came of it.
+- A change on **Progress** shows [what it must not make worse](docs/2-everyday-use.md#progress), and by how much its number was promised to fall.
+- An issue opens with the same head and **Brief** as a task, and says there where it stands, what it needs first and which part of your app it is about.
+- Tick an issue under **New work** and Hamlet shows what goes well with it, so that one swarm can do it all.
+- A test with which a reviewer shows a problem can also run on the code from before the change. When it passes there, the finding says so, since the change then most likely made the difference. Switch that on with `before` under [`planning`](docs/5-settings.md).
+
+**Changed**
+
+- Hamlet has a new icon: a portrait of Hamlet Batista, [whom it is named for](https://hamlet.run).
+- **Work** is one page now. Work, Board, Swarms, Land queue and Agents showed much of the same five times over. [The new page](docs/2-everyday-use.md#the-work-page) shows it as a board, by swarm or by time, with far fewer words, and all that the five could do is still there. Your old links to them still work.
+- A change opens beside the work on a wide screen, so you can go from one to the next.
+- **Progress** keeps a change that is clearly better by itself, once the bugs that got past review are counted. For any other you say whether it stays.
+- `./start.sh` starts Hamlet again by itself after a new version of it was put in.
+- With an [OpenRouter key](docs/6-safety-and-cost.md#what-leaves-your-computer) kept, the text of two issues that come close in words or in meaning goes there too, to tell whether they are the same. Without the key nothing goes.
+- **Progress** calls far fewer changes better or worse by luck. A number has to move further than it does by itself, and "No clear difference" says how big a fall would have been seen. Results from before may read differently.
+- When reviewers find fewer problems, **Progress** says "Fewer", and "Better" only when no more bugs got past them.
+- Under In progress, a stopped task now says whether it needs you or Hamlet is on it. Before, it said it needed help also when nothing was asked of you.
+- A change that the orchestrator holds back for a reason no longer asks you to let it land. **Today** shows it only when it has been held for 12 hours without a time set for it, and then advises to ask whether the reason is over.
+- When a provider has to be signed in to again, Today says so in color, with a link to Logins.
+- When the orchestrator asks you in the chat for something only you can do, such as running a command, it stands on **Today** as a card too. The card opens the message, and goes away once you answer it or it is no longer needed.
+
+**Fixed**
+
+- The orchestrator can read an issue by its number again. Before, it was told that the number is none of your issues.
+- **Undo** takes out the change you asked for, also when the connection broke just as it landed, and all of it when it landed in two parts. Before, it could take out another one, or only the last part. When somebody had put the same change on the main branch by hand, Hamlet says that it can't take it out.
+- A landed change whose deploy failed goes live once you resume landing. Before, it could stay out without a word when a slow check ended in between.
+- Hamlet no longer stops when your Git host cannot be reached during a deploy and a slow check ends meanwhile.
+- While deploys are frozen, a deploy that failed before is not tried again. It goes out when you lift the freeze and landing is not paused.
+- A change that you took out while a deploy had stopped stays out of your app when you resume the queue. Before, resuming put it back. It also goes out at once now, and no longer waits until you resume.
+- Resuming takes up everything that had stopped, one after the other. Before, it took up only the last, and an undo could be forgotten.
+- A change that you took out while a rollback stood still stays out of your app when that goes on. Before, it could come back.
+- **Roll back** takes out a whole batch with what was built on it later, and tells the agents your reason. Before, what was built on it stayed, and the reason could get lost.
+- When you put a change back in line while its agent is at work on it, the newer version takes its place. Before, the older one could land without Hamlet knowing it.
+- Hamlet says that a change is live once your app has it, also after a skipped deploy or a second freeze.
+- Two reviews or builders that begin at the same moment no longer get in each other's way in Git. Before, one of them could stop with an error.
+
 ## 0.7 · December 30, 2026
 
 **New**

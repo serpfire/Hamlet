@@ -46,7 +46,7 @@ export class Known {
       const all = await this.repo.list(work.sha);
       // A name that fits two files may mean either, so neither may be touched.
       const places = files.map((f) => all.filter((p) => p === f || p.endsWith(`/${f}`)));
-      if (places.some((p) => p.length === 0 || p.some((f) => work.touched.includes(f)))) return false;
+      if (places.some((p) => p.length === 0 || p.some((f) => work.touched.includes(f))) || !ruleOn(this.project, store, "base", work.task)) return false;
       const there = await this.onBase(red.command, work, signal);
       if (there === null || !within(failed, there)) return false;
       const told = store.all("select data from events where type = 'check.known' and at >= ?", store.now() - DAY).map((e) => JSON.parse(e.data)).some((d) => d.tells && within(failed, d.failed));

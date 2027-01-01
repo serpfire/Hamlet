@@ -129,7 +129,11 @@ test("the orchestrator's own reports fit in one answer, and one task can be read
   assert.deepEqual([all.owner, all.swarms[0].tasks, all.going.length], ["awake", { open: 7, running: 1 }, 1]);
   assert.equal((callTool(tools, "status", { swarm: "s3" }, "orchestrator") as any).tasks.length, 8);
   assert.throws(() => callTool(tools, "status", { swarm: "none" }, "orchestrator"), /no swarm none/);
-  assert.equal((callTool(tools, "read_task", { task: "s0/t0" }, "orchestrator") as any).brief, "the brief of t0");
+  const whole = () => callTool(tools, "read_task", { task: "s0/t0" }, "orchestrator") as any;
+  assert.deepEqual([whole().brief, whole().asked_on_screen], ["the brief of t0", []]);
+  // An answer that changes nothing is in no comment, so this is where the orchestrator sees that the owner gave it.
+  store.run("insert into tours (task, about, items, at) values ('s0/t0', 'A page.', ?, 0)", JSON.stringify([{ path: "/p", on: "h1", ask: "Is it right?", answers: ["Yes", "No"], answer: "Yes" }, { path: "/p", on: "h2", ask: "Is it plain?" }]));
+  assert.deepEqual(whole().asked_on_screen, [{ ask: "Is it right?", on: "h1 on /p", answer: "Yes" }, { ask: "Is it plain?", on: "h2 on /p", answer: null }]);
   callTool(tools, "owner_rests", { state: "asleep" }, "orchestrator");
   assert.equal((callTool(tools, "status", {}, "orchestrator") as any).owner, "asleep");
   assert.equal(store.one("select count(*) n from events where type = 'owner.asleep'")!.n, 1);

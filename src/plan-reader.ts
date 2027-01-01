@@ -4,7 +4,7 @@
 // It is no step of the engine, so nothing of it is left for a restart, or an older build, to carry out: what was cut off is read again.
 import { instructions } from "./agents.ts";
 import type { Engine } from "./engine.ts";
-import type { Planning } from "./planning.ts";
+import { ruleOn, type Planning } from "./planning.ts";
 import { HOW_TO_SEARCH } from "./ports.ts";
 import type { Repo } from "./repo.ts";
 import type { Reviews } from "./review.ts";
@@ -45,7 +45,7 @@ export class PlanReader {
       and (select count(*) from events where type = 'planning.read-failed' and ref = t.id) < ? order by t.rowid`, TRIES);
     for (const { id } of waiting) {
       const weight = this.planning.weight(id);
-      if (weight !== null) return { id, weight };
+      if (weight !== null && ruleOn(this.repo.project, this.engine.store, "reader", id)) return { id, weight };
     }
     return null;
   }

@@ -5,8 +5,8 @@ import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:chil
 import * as linux from "./linux.ts";
 import type { Store } from "./store.ts";
 
-/** `what` it is, in plain words, and `ref`, the task attempt or batch it works for. */
-export type About = Readonly<{ what: string; ref: string; model?: string }>;
+/** `what` it is, in plain words, and `ref`, the task attempt or batch it works for. `agents` is how many it may have at work at once, where it is more than one. */
+export type About = Readonly<{ what: string; ref: string; model?: string; agents?: number }>;
 export type Session = About & Readonly<{ pid: number; since: number; heard: number; context: number | null; memory: number; cpu: number }>;
 type Kept = { about: About; since: number; heard: number; context: number | null; under: Map<number, string>; memory: number; cpu: number; busy: number };
 type Seen = linux.Seen;

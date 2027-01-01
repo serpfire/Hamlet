@@ -20,13 +20,15 @@ import type { Looks } from "./look.ts";
 import { Near } from "./near.ts";
 import { pathsOverlap } from "./plan.ts";
 import { asked, HOW_TO_TRY, untried } from "./hard.ts";
-import { ruleOn } from "./planning.ts";
+import { checkFlags, Missed } from "./missed.ts";
+import { briefFor, ruleOn } from "./planning.ts";
 import { keepSession, sessionOf } from "./plans.ts";
 import { processes } from "./processes.ts";
 import type { Project } from "./project.ts";
 import type { Repo } from "./repo.ts";
 import { Reviews } from "./review.ts";
 import { screenBrief } from "./screens.ts";
+import type { Setup } from "./setups.ts";
 import { isTest } from "./unseen.ts";
 import { markOf, undrawn } from "./undrawn.ts";
 
@@ -44,6 +46,10 @@ export type WorkerCall = Readonly<{
   save: (session: string) => void;
   /** `build` may change its worktree. `review` may only read, with its reply held to `schema`. `orchestrate` reads and holds the orchestrator's tools. */
   mode: "build" | "review" | "orchestrate";
+  /** Without any tool of the harness, for work beside the queue, such as the improvement loop's. Claude only. */
+  alone?: true;
+  /** Without any tool at all, for a question that holds all there is to go by. Codex has no such mode, so there it may still read. */
+  bare?: true;
   schema?: unknown;
   onEvent: (kind: string, text: string) => void;
   onLimit: (limit: Limit) => void;
@@ -59,8 +65,12 @@ export type WorkerReply = Readonly<{ ok: boolean; text: string; tokens: number; 
   fresh?: number; said?: number;
   /** The model that answered, in full, when the provider says. */
   ran?: string;
+  /** What it was told to think with, and the version of its command line tool, for the log of what Hamlet runs on (setups.ts). */
+  effort?: string; version?: string;
   /** The session to go on with is not there any more, so a new one needs its whole brief. */
   lost?: boolean }>;
+/** What a turn that ended well was not told is what its tool does by itself. One that broke off before its model was named says nothing of it. */
+export const setupOf = (provider: string, reply: WorkerReply, model: string): Setup => ({ provider, model: reply.ran ?? (reply.ok ? model : null), effort: reply.effort ?? (reply.ok ? "usual" : null), version: reply.version ?? null });
 export type Worker = Readonly<{
   run(call: WorkerCall, signal: AbortSignal): Promise<WorkerReply>;
   /** Hands a message to a running turn. False when it can no longer take one. */
@@ -120,7 +130,7 @@ type Deps = Readonly<{ looks?: Looks; learning?: Learning; files?: Files; engine
 
 export function makePorts({ looks, learning, files, engine, project, repo, checks, workers }: Deps): Ports & Readonly<{ reviews: Reviews }> {
   const { store } = engine, bench = new Bench(repo);
-  const handoffs = new Handoffs(store, project), known = new Known(engine, project, repo, checks), bites = new Bites(engine, project, repo, checks), near = new Near(engine, project, repo, checks);
+  const handoffs = new Handoffs(store, project), known = new Known(engine, project, repo, checks), bites = new Bites(engine, project, repo, checks), near = new Near(engine, project, repo, checks), missed = new Missed(engine, project, repo, checks);
 
   const worker = (name: string): Worker => {
     const found = workers[name];
@@ -158,8 +168,8 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
     return news.length === 0 ? "" : `The owner has said since you began how things should be done. This holds for your work too:\n<preferences>\n${news.map(tagged).join("\n")}\n</preferences>`;
   };
 
-  const turn = async (input: TurnInput, signal: AbortSignal): Promise<TurnResult> => {
-    const { path } = await tree(input.task);
+  const turn = async (given: TurnInput, signal: AbortSignal): Promise<TurnResult> => {
+    const input = { ...given, brief: briefFor(project, store, given.task, given.brief) }, { path } = await tree(input.task);
     // Its agent tests and looks before the first check, so the packages are there from the start. The checks try again if this fails.
     const failed = await bench.setUp(path, signal);
     if (failed !== null) store.event("setup.failed", input.attempt, { why: failed });
@@ -167,7 +177,7 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
     const related: Related = {
       needs: store.all("select needs from deps where task = ? order by needs", input.task).map((r) => r.needs),
       dependents: store.all("select task from deps where needs = ? order by task", input.task).map((r) => r.task),
-      guards: project.buildChecks, guides: guidesFor(project, path), lists: checks.lists.files, trial: trialRules(store, project, input), helper: helperBrief(store, input.attempt), sites: project.internet, github: project.github && !project.githubAccount, fileTimes: project.fileTimes, bites: ruleOn(project, store, "bites"), hard: ruleOn(project, store, "hard"),
+      guards: project.buildChecks, guides: guidesFor(project, path), lists: checks.lists.files, trial: trialRules(store, project, input), helper: helperBrief(store, input.attempt), sites: project.internet, github: project.github && !project.githubAccount, fileTimes: project.fileTimes, bites: ruleOn(project, store, "bites", input.task), hard: ruleOn(project, store, "hard"),
       ...(screen === null ? {} : { design: screen }),
     };
     const { attempt, provider } = input;
@@ -186,7 +196,7 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
         if (had !== null && JSON.parse(had).model !== mind.model && sessionOf(store, provider, attempt) !== null) handoffs.end(provider, attempt, "Its model was no longer available, so another goes on.", 0);
         store.set(`mind.${attempt}`, JSON.stringify({ model: mind.model, effort: mind.effort }));
       }
-      const model = mind?.model ?? project.models[provider] ?? `${provider} default`;
+      const model = mind?.model ?? project.models[provider] ?? `${provider} default`, effort = mind?.effort || project.efforts[provider];
       const from = store.now(), session = sessionOf(store, provider, attempt), limit = handoffs.limit(model);
       // With no session to go on with, the worker knows nothing yet, whatever the turn's number.
       const begins = session === null || input.first;
@@ -194,10 +204,11 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
       const brief = promptFor(session === null ? { ...input, first: true, resumed: input.resumed || !input.first } : input, { ...related, memory }, project);
       const prompt = session === null && handoffs.note(attempt) !== null ? `${brief}\n\n${handoffs.carried(input.task, attempt, await repo.live(input.task))}` : brief;
       let size = 0, asked = false, out: number | null = null;
+      const most = engine.rules.slots;
       // Another model than the builders' may have a limit of its own. That one says nothing of the builders' and must not stop them.
       const last: Mind | null = helper ? helper.models.at(-1)! : project.models[provider] ? { model: project.models[provider], effort: mind?.effort ?? "" } : null, own = mind !== null && last !== null && last.model !== mind.model;
       const reply = await worker(provider).run({
-        attempt, mode: "build", cwd: path, prompt: readable(prompt), model: mind?.model ?? project.models[provider], ...(mind?.effort ? { effort: mind.effort } : {}), session, part: handoffs.part(attempt),
+        attempt, mode: "build", cwd: path, prompt: readable(prompt), model: mind?.model ?? project.models[provider], ...(effort ? { effort } : {}), session, part: handoffs.part(attempt),
         about: `Building: ${input.title}`, save: keepSession(store, provider, attempt), onEvent: onEvent(attempt), onLimit: own ? (l) => void (l.blocked && (out = l.resetsAt)) : onLimit(provider),
         onContext: (tokens, window) => {
           if (window !== null) handoffs.holds(model, window);
@@ -210,7 +221,8 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
         },
       }, signal);
       engine.spent(input.key, reply.tokens, model);
-      store.event("worker.turn", attempt, { model, tokens: reply.tokens, turns: reply.turns, ms: store.now() - from, ok: reply.ok, context: size, ...(reply.fresh === undefined ? {} : { fresh: reply.fresh, said: reply.said }), ...(reply.ran === undefined ? {} : { ran: reply.ran }) });
+      store.event("worker.turn", attempt, { model, tokens: reply.tokens, turns: reply.turns, ms: store.now() - from, ok: reply.ok, context: size, ...(reply.fresh === undefined ? {} : { fresh: reply.fresh, said: reply.said }), ...(reply.ran === undefined ? {} : { ran: reply.ran }),
+        limit: most, ...(mind === null ? { setup: setupOf(provider, effort ? { effort, ...reply } : reply, model) } : {}) });
       if (reply.lost) {
         store.event("session.lost", attempt, { session });
         store.run("delete from sessions where session = ?", session);
@@ -276,8 +288,10 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
       return { ok: false, free: true, failures: [`Main has moved, and your change no longer fits on it: ${torn.join(", ")}. Your worktree is made again on current main with your change on top, and the conflicts are marked in those files. Settle each one, keeping what both sides meant.`] };
     }
     // Before its tests run, since a hard case that fails changes the work again. Said once a task.
-    const hard = ruleOn(project, store, "hard") ? untried(store, input.task, store.one("select brief from tasks where id = ?", input.task)!.brief) : null;
+    const hard = ruleOn(project, store, "hard") ? untried(store, input.task, briefFor(project, store, input.task, store.one("select brief from tasks where id = ?", input.task)!.brief)) : null;
     if (hard !== null) return { ok: false, free: "a hard case of its plan was not tried", failures: [hard] };
+    const past = await missed.ask({ task: input.task, attempt: input.attempt, base, sha, changed });
+    if (past !== null) return { ok: false, free: "it repairs a bug that got past, and was asked which test would have shown it", failures: [past] };
     const small = changed.reduce((n, f) => n + f.added + f.removed, 0) <= lines && changed.length <= files && !touched.some((p) => [...risky, ...engine.rules.oneWay.paths].some((r) => pathsOverlap(r, p)));
     const drawn = small ? [] : touched.filter((p) => showsOn(p, project.preview, true));
     const made = await repo.treeOf(sha), onIt = looks && touched.some(onScreen);
@@ -302,13 +316,15 @@ export function makePorts({ looks, learning, files, engine, project, repo, check
     // Only now, since it says something only about work that passes. It takes no turn from the builder's own.
     const weak = await bites.objection({ task: input.task, attempt: input.attempt, base, sha, changed }, signal);
     if (weak !== null) return { ok: false, free: "its tests passed without its change", failures: [weak] };
+    const unshown = await missed.prove({ task: input.task, attempt: input.attempt, base, sha, changed }, signal);
+    if (unshown !== null) return { ok: false, free: "the test it named does not show the bug that got past", failures: [unshown] };
     // Last, since it takes the longest. What it finds would else be found in a batch, at the cost of all the others there.
     const broken = await near.broken({ task: input.task, attempt: input.attempt, base, sha, tree: made, small }, signal);
     if (broken?.moved) again();
     if (broken !== null) return { ok: false, failures: [broken.why] };
     if (unseen.mark !== undefined && markOf(store, input.task) === null) return { ok: false, free: "its mark was taken off while it was checked", failures: ["This no longer counts as a change that nobody can see, so what holds for a screen holds for it."] };
     if (store.setting(`taken.${input.task}`) === made) store.set(`said.${input.task}`, sha);
-    const flags = await flagsOf(project, repo, base, sha, changed, signal);
+    const own = checkFlags(store, input.task), does = await flagsOf(project, repo, base, sha, changed, signal), flags = own.length === 0 ? does : [...(does ?? []), ...own];
     store.run("insert into commits (task, base, sha, small, paths, asks, print, core) values (?, ?, ?, ?, ?, ?, ?, ?) on conflict do update set base = excluded.base, sha = excluded.sha, small = excluded.small, paths = excluded.paths, asks = excluded.asks, print = excluded.print, core = excluded.core",
       input.task, base, sha, small ? 1 : 0, JSON.stringify(touched), flags === null ? null : JSON.stringify(flags), printOf(changed), coreOf(changed));
     // Whether the owner has a question open is asked when this is taken in, since the owner may wake while the tests run. It counts whatever was found out about what can be seen.

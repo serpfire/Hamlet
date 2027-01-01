@@ -24,7 +24,7 @@ const CHANGES: Readonly<Record<string, string | null>> = {
 };
 export const changesSetting = (tool: unknown, args: any): boolean => typeof tool === "string" && Object.hasOwn(CHANGES, tool) && (CHANGES[tool] === null || Boolean(args?.[CHANGES[tool]!]));
 
-const POWERS = { "edit-protected": "Edit protected files", "choose-model": "Choose the model", "card-answers": "Answer your cards", "undo-live": "Undo a live change", "live-errors": "Read the live app's errors", "shelve-items": "Close or put off tracker items on your answer", "close-done": "Close tracker items that are proven done", "live-steps": "Run live steps you said yes to" } as const;
+const POWERS = { "edit-protected": "Edit protected files", "choose-model": "Choose the model", "card-answers": "Answer your cards", "undo-live": "Undo a live change", "live-errors": "Read the live app's errors", "shelve-items": "Close or put off tracker items on your answer", "combine-items": "Combine tracker items on your answer", "close-done": "Close tracker items that are proven done", "live-steps": "Run live steps you said yes to" } as const;
 const SWITCHED = "power.switched", powerOf = (id: string): keyof typeof POWERS | null => (id.startsWith("power.") && Object.hasOwn(POWERS, id.slice(6)) ? (id.slice(6) as keyof typeof POWERS) : null);
 
 export class Settings {

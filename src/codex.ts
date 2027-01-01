@@ -41,6 +41,8 @@ export function codexWorker(options: CodexOptions): Worker {
       let steps = 0;
       let stderr = "";
       let settled = false;
+      let effort = call.effort ?? options.effort, ran = call.model;
+      let version: string | undefined;
       const send = (m: object): void => void child.stdin.write(`${JSON.stringify(m)}\n`);
       const ask = (method: string, params: object): Promise<any> =>
         new Promise((ok, no) => {
@@ -55,7 +57,7 @@ export function codexWorker(options: CodexOptions): Worker {
         signal.removeEventListener("abort", stop);
         // Asked first, then made to: it may be waiting on a command it started.
         void processes.close(child.pid!).catch((error) => console.error("codex:", error));
-        resolve(reply);
+        resolve({ ...reply, ...(ran ? { ran } : {}), ...(effort ? { effort } : {}), ...(version === undefined ? {} : { version }) });
       };
       const stop = (): void => end({ ok: false, text: "stopped", tokens, turns: steps });
       signal.addEventListener("abort", stop, { once: true });
@@ -107,16 +109,21 @@ export function codexWorker(options: CodexOptions): Worker {
 
       const begin = async (): Promise<void> => {
         const review = call.mode === "review";
-        await ask("initialize", { clientInfo: { name: "harness", title: null, version: "0.1.0" }, capabilities: null });
+        // It names itself as harness/0.80.0 (Mac OS 26.1; arm64), with its own version after the slash.
+        const own = await ask("initialize", { clientInfo: { name: "harness", title: null, version: "0.1.0" }, capabilities: null });
+        version = /^[^/\s]+\/(\d\S*)/.exec(String(own?.userAgent ?? ""))?.[1];
         send({ method: "initialized" });
         const { config: theirs } = await ask("config/read", { cwd: call.cwd });
+        // With no model or effort of Hamlet's own, those in the owner's settings hold.
+        const given = effort ?? null;
+        ran ??= theirs?.model ?? undefined, effort ??= theirs?.model_reasoning_effort ?? undefined;
         const shared = {
           cwd: call.cwd, approvalPolicy: "never", model: call.model ?? null,
           config: toolsOnly(theirs.mcp_servers, review ? {} : { harness: { url: options.toolsUrl(call.attempt), default_tools_approval_mode: "approve" } }),
         };
         const { thread } = call.session === null ? await ask("thread/start", shared) : await ask("thread/resume", { ...shared, threadId: call.session, excludeTurns: true });
         call.save(thread.id);
-        const { turn } = await ask("turn/start", { threadId: thread.id, input: input(call.prompt), effort: call.effort ?? options.effort ?? null, ...(review ? { outputSchema: call.schema } : {}) });
+        const { turn } = await ask("turn/start", { threadId: thread.id, input: input(call.prompt), effort: given, ...(review ? { outputSchema: call.schema } : {}) });
         if (!settled) live.set(call.attempt, { steer: (text) => ask("turn/steer", { threadId: thread.id, expectedTurnId: turn.id, input: input(text) }).then(() => true, () => false) });
       };
       begin().catch((error: Error) => end({ ok: false, text: `codex: ${error.message}`, tokens, turns: steps, ...(call.session !== null && /no rollout found|thread not found/i.test(error.message) ? { lost: true } : {}) }));

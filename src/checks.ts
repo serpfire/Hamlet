@@ -37,7 +37,7 @@ const NO_VERDICT = 75;
 const REDS = 1_000;
 
 /** `noRoom` when it never began. */
-export type Once = Readonly<{ passed: boolean | null; out: string; noRoom?: true; /** How long the command itself ran. */ ms?: number }>;
+export type Once = Readonly<{ passed: boolean | null; out: string; noRoom?: true; /** How long the command itself ran. */ ms?: number; /** The machine it ran on. */ on?: string }>;
 
 /** A run that could not be made is no verdict. One a second machine lost is made again here instead. */
 const cutShort = (error: Error): Ran => {
@@ -296,11 +296,12 @@ export class Checks {
   }
 
   /** Runs one command with nothing kept: `passed` is null when it did not finish. `there` says what a second machine needs to make
-      the same run: the commit, and the files that were added to it. `wait` is the longest it waits for room, and `most` the longest it may run. */
-  async once(path: string, command: string, signal: AbortSignal, there?: Readonly<{ sha: string; files: Added }>, landing: Landing = false, wait?: number, most = Infinity): Promise<Once> {
-    const far = there ? this.far.filter((p) => p.takes(command)) : [];
+      the same run: the commit, and the files that were added to it. With `on` it runs on that machine or on none. `wait` is the longest it waits for room, and `most` the longest it may run. */
+  async once(path: string, command: string, signal: AbortSignal, there?: Readonly<{ sha: string; files: Added; on?: string }>, landing: Landing = false, wait?: number, most = Infinity): Promise<Once> {
+    const far = there ? this.far.filter((p) => p.takes(command)) : [], places = [...far, this.here].filter((p) => there?.on === undefined || p.name === there.on), gone: Once = { passed: null, out: `${there?.on} does not answer`, noRoom: true };
+    if (places.length === 0) return gone;
     const until = wait === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(wait)]);
-    const room = await waiting(signal, () => firstRoom([...far, this.here], widthOf(command, this.project.room), landing, until, command, basename(path)));
+    const room = await waiting(signal, () => firstRoom(places, widthOf(command, this.project.room), landing, until, command, basename(path)));
     if (room === null) return { passed: null, out: "it was stopped while it waited for room on this machine", noRoom: true };
     const { place, leave } = room;
     try {
@@ -310,14 +311,14 @@ export class Checks {
       const ran = await place.run(command, path, there?.sha ?? "", late, undefined, there?.files);
       const passed = ran.stopped || ran.code === null ? null : ran.code === 0;
       if (place !== this.here) this.store.event("far.ran", command, { on: place.name, proof: true, state: passed === null ? "unfinished" : passed ? "ok" : "red" });
-      return { passed, out: ran.out, ms: ran.ms };
+      return { passed, out: ran.out, ms: ran.ms, on: place.name };
     } catch (error) {
       if (!(error instanceof Away)) throw error;
       this.store.event("far.failed", command, { on: place.name, why: error.message });
     } finally {
       leave(null);
     }
-    return this.once(path, command, signal, undefined, landing, wait, most);
+    return there?.on === undefined ? this.once(path, command, signal, undefined, landing, wait, most) : gone;
   }
 }
 

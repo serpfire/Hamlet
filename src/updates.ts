@@ -4,7 +4,7 @@ import { ON_YES } from "./powers.ts";
 import { type Engine, shortened } from "./engine.ts";
 import type { Need } from "./needs.ts";
 import type { Queue } from "./queue.ts";
-import type { Row, Store } from "./store.ts";
+import { LEFT, type Row, type Store } from "./store.ts";
 import { workPaused } from "./tuning.ts";
 import { clock } from "./wakes.ts";
 
@@ -25,7 +25,7 @@ const minutes = (ms: number): string => (ms < 90_000 ? "1 min" : ms < 90 * 60_00
 const DID: Readonly<Record<string, string>> = {
   Bash: "Looked through the code", Read: "Read a file", Grep: "Searched the code", Glob: "Searched the code",
   ctx_execute: "Looked through the code", ctx_batch_execute: "Looked through the code", ctx_execute_file: "Read a file", ctx_search: "Searched what it had read", ctx_index: "Kept something to search in", ctx_fetch_and_index: "Read a web page", WebSearch: "Searched the web", WebFetch: "Read a web page",
-  explain: "Read how something was built", evidence: "Read a task's evidence", status: "Checked where the work is", attention: "Checked what needs you", whats_stuck: "Checked what is stuck", minor_findings: "Read what was left unmended", withdraw_question: "Took back a question", grant_edit: "Allowed one edit to a protected file", choose_model: "Chose a model", task_usage: "Checked what tasks use", release_on_card: "Checked an answer of yours against a change", undo_live: "Took a live change out", live_errors: "Read the live app's errors", next_part: "Read on", pause_queue: "Paused landing", resume_queue: "Resumed landing", resume_if_passing: "Resumed landing", requeue_change: "Put a change back in line", remove_change: "Took a change out of the line", recall: "Looked in its memory", remember: "Kept something in its memory",
+  explain: "Read how something was built", evidence: "Read a task's evidence", status: "Checked where the work is", attention: "Checked what needs you", whats_stuck: "Checked what is stuck", minor_findings: "Read what was left unmended", withdraw_question: "Took back a question", request_step: "Asked you to do something", close_request: "Closed a request to you", grant_edit: "Allowed one edit to a protected file", choose_model: "Chose a model", task_usage: "Checked what tasks use", release_on_card: "Checked an answer of yours against a change", undo_live: "Took a live change out", live_errors: "Read the live app's errors", next_part: "Read on", pause_queue: "Paused landing", resume_queue: "Resumed landing", resume_if_passing: "Resumed landing", requeue_change: "Put a change back in line", remove_change: "Took a change out of the line", recall: "Looked in its memory", remember: "Kept something in its memory",
   create_swarm: "Started a swarm", quick_change: "Started a quick change", add_tasks: "Added tasks", edit_task: "Changed a task", message_task: "Wrote to an agent", retry_task: "Tried a task again", wake_me: "Set itself a time to look again", suggest_improvement: "Noted an improvement", run_test: "Started a test",
 };
 const STEPS_SHOWN = 4;
@@ -37,7 +37,7 @@ export type Answering = Readonly<{ since: number; turn: boolean; earlier: number
  *  what it said, and holds what it did until it spoke again. All of it is read from the log, so it costs no model a word. Its words to
  *  an agent or another session come in turns of their own, and are not told here. */
 export function answering(store: Store): Answering | null {
-  const line = store.one("select began, state from effects where kind = 'chat' and state != 'done' and json_extract(data, '$.by') = 'owner' order by state = 'started' desc, rowid limit 1");
+  const line = store.one(`select began, state from effects where kind = 'chat' and ${LEFT} and json_extract(data, '$.by') = 'owner' order by state = 'started' desc, rowid limit 1`);
   if (!line) return null;
   if (line.state !== "started") return { since: 0, turn: false, earlier: 0, steps: [] };
   const all: { seq: number; words: string; tools: string[] }[] = [];

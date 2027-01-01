@@ -40,7 +40,7 @@ export class Near {
   /** What this work breaks, or null when it goes on. */
   async broken(work: Work, signal: AbortSignal): Promise<Broken | null> {
     const { store } = this.engine, run = this.project.planning?.near;
-    if (!run || !ruleOn(this.project, store, "near")) return null;
+    if (!run || !ruleOn(this.project, store, "near", work.task)) return null;
     // Unchanged since they passed in this try, it goes on: every suite still runs before it lands, on the main of then. Not so for small work.
     const last = store.one("select data from events where type = 'near.ended' and ref = ? order by seq desc limit 1", work.task), was = last && JSON.parse(last.data);
     if (!work.small && was?.attempt === work.attempt && was.verdict === "passes" && was.tree === work.tree) return null;

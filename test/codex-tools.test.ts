@@ -14,7 +14,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
   if (id === undefined) return;
   if (method === "config/read") return say({ id, result: { config: JSON.parse(process.env.THEIRS), origins: {}, layers: null } });
   if (method.startsWith("thread/")) require("fs").writeFileSync(process.env.SEEN, JSON.stringify({ method, params }));
-  say({ id, result: method.startsWith("thread/") ? { thread: { id: "t1" } } : { turn: { id: "u1" } } });
+  say({ id, result: method.startsWith("thread/") ? { thread: { id: "t1" } } : method === "initialize" ? { userAgent: "harness/0.80.0 (Mac OS 26.1.0; arm64) unknown (harness; 0.1.0)" } : { turn: { id: "u1" } } });
   if (method === "turn/start") say({ method: "turn/completed", params: { turn: { status: "completed" } } });
 });
 `;
@@ -42,6 +42,13 @@ test("a Codex agent gets the harness's own tools and none of those in the owner'
     assert.equal(reply.ok, true, reply.text);
     assert.deepEqual([how, params.config, params.model], [method, { "features.plugins": false, mcp_servers: servers }, null], "and nothing else of theirs is changed");
   }
+});
+
+test("a Codex turn says the version it ran on and the effort it was given", async (t) => {
+  const { reply } = await started(t, THEIRS, { effort: "low" });
+  assert.deepEqual([reply.ok, reply.version, reply.effort, reply.ran], [true, "0.80.0", "low", "their-model"]);
+  const { reply: named } = await started(t, { ...THEIRS, model_reasoning_effort: "xhigh" }, { model: "ours" });
+  assert.deepEqual([named.effort, named.ran], ["xhigh", "ours"], "the owner's settings hold for what is not said");
 });
 
 test("a turn does not start when Codex does not say which tools the owner has", async (t) => {

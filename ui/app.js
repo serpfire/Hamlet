@@ -1,21 +1,21 @@
-import { computed, createApp, inject, onMounted, onUnmounted, provide, reactive, ref, shallowRef, watch } from "/vue.js";
-import { Agents } from "/agents.js";
+import { computed, createApp, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, watch } from "/vue.js";
 import { Audit } from "/audit.js";
 import { Board } from "/drawing.js";
 import { Guide } from "/guide.js";
 import { Home, PARTS } from "/home.js";
 import { Go, linkFrom, Rich } from "/links.js";
-import { Act, ago, ask, long, short, size } from "/parts.js";
+import { Act, ago, ask, askFor, long, short, size } from "/parts.js";
 import { ProgressScreen } from "/progress.js";
-import { Queue } from "/queue.js";
 import { Settings } from "/settings.js";
-import { Swarms } from "/swarms.js";
 import { Over, SPANS } from "/series.js";
 import { Runs } from "/timeline.js";
 import { canOpen, Popup } from "/popup.js";
 import { Find } from "/find.js";
-import { Work } from "/work.js";
+import { VIEWS, Work, workAt } from "/work.js";
 import { Selection } from "/write.js";
+
+/** For how long nothing may come of what the page shows before it is asked for again. */
+const QUIET = 40_000;
 
 const Numbers = {
   components: { Audit, Over, Runs },
@@ -66,19 +66,23 @@ const Memory = {
     <section v-if="retired.length"><details><summary>{{ retired.length }} replaced or forgotten</summary><ul class="list" style="margin-top:16px"><li v-for="m in retired" :key="m.id"><p class="said">{{ m.text }}</p><span class="mute">{{ m.why === "replaced by owner" ? "replaced by you" : m.why }}<template v-if="textOf(m.replaced_by)">. Now: {{ textOf(m.replaced_by).text }}</template></span><div><Act label="Bring back" tool="bring_back" :args="{ memory: m.id }" /></div></li></ul></details></section>`,
 };
 
-const SCREENS = [["today", "Today", Home], ["work", "Work", Work], ["swarms", "Swarms", Swarms], ["queue", "Land queue", Queue], ["agents", "Agents", Agents], ["numbers", "Numbers", Numbers], ["progress", "Progress", ProgressScreen], ["memory", "Memory", Memory], ["settings", "Settings", Settings], ["guide", "Guide", Guide]];
+const SCREENS = [["today", "Today", Home], ["work", "Work", Work], ["numbers", "Numbers", Numbers], ["progress", "Progress", ProgressScreen], ["memory", "Memory", Memory], ["settings", "Settings", Settings], ["guide", "Guide", Guide]];
 
 const App = {
   components: { Board, Find, Home, Popup, Selection },
   setup() {
     const state = shallowRef(null), online = ref(true), note = ref(null), links = shallowRef([]), board = shallowRef(null), finding = ref(false), wrong = ref("");
-    const route = reactive({ name: "today", part: "", bare: true });
+    const route = reactive({ name: "today", view: "", part: "", bare: true }), side = ref("");
     const follow = () => {
       const [name, ...rest] = location.hash.slice(1).split("/");
       if (name === "open" && canOpen(rest[0])) return void (links.value = [linkFrom(rest[0], decodeURIComponent(rest.slice(1).join("/")))]);
       // The plans had a screen of their own, and links to it are still about.
       if (name === "plans") return void Object.assign(route, { name: "settings", part: "logins" });
-      Object.assign(route, { name: [...SCREENS, ...PARTS].some(([n]) => n === name) ? name : "today", part: decodeURIComponent(rest.join("/")), bare: location.hash === "" });
+      const work = workAt(name, rest);
+      // What stood beside the work belongs to the view it was opened from.
+      if (side.value && (work?.view !== route.view || name === "today")) links.value = [], side.value = "";
+      if (work) return void Object.assign(route, { ...work, bare: false });
+      Object.assign(route, { view: "", name: [...SCREENS, ...PARTS].some(([n]) => n === name) ? name : "today", part: decodeURIComponent(rest.join("/")), bare: location.hash === "" });
     };
     // On a phone the row of screens is wider than the page, so the one you are on is brought into view.
     watch([() => route.name, () => state.value !== null], () => {
@@ -86,21 +90,31 @@ const App = {
       // Only the row moves. The page stays where it was being read.
       if (row) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
     }, { flush: "post" });
+    /** Where the last press was. What opens beside the work stands on the other side, so that nothing that was pressed is under it. */
+    let pressedAt = 0;
+    const pressed = (e) => { const box = e.target.getBoundingClientRect?.(); pressedAt = e.detail > 0 || !box ? e.clientX : box.left + box.width / 2; };
+    const besides = () => route.name === "work" && VIEWS.some(([n]) => n === route.view) && matchMedia("(min-width: 1100px)").matches;
     let timer = 0;
-    const say = (text, bad = false) => {
+    /** Words at the foot of the page for a moment. `undo` takes back what they tell of, and then they stay a little longer. */
+    const say = (text, bad = false, undo = null) => {
       clearTimeout(timer);
-      note.value = { text, bad };
-      timer = setTimeout(() => (note.value = null), bad ? 9000 : 3000);
+      note.value = { text, bad, undo: undo && (() => ((note.value = null), undo())) };
+      timer = setTimeout(() => (note.value = null), undo ? 12_000 : bad ? 9000 : 3000);
     };
-    const read = async () => {
+    const look = async () => {
       try {
-        state.value = await ask("/api/state");
+        // All that asks meanwhile waits for this one, so an answer that is lost on its way may not hold up the page for good.
+        state.value = await askFor("/api/state", QUIET);
         online.value = true;
       } catch (error) {
         online.value = false;
         wrong.value = error.message;
+        if (error.name === "TimeoutError") setTimeout(read);
       }
     };
+    let now = null, next = null;
+    /** One at a time, however often Hamlet says that something changed. Whoever asks meanwhile gets one that begins after they asked. */
+    const read = () => (now ? (next ??= now.then(() => ((next = null), read()))) : (now = look().finally(() => (now = null))));
     const tryTo = async (work) => {
       try {
         await work();
@@ -113,17 +127,26 @@ const App = {
     };
     const hub = {
       state, route, tryTo, say,
+      /** Counts what was put into another part of the app, which no state tells of, so that the board reads itself again. */
+      sorted: ref(0),
       act: async (tool, args, label) => (await tryTo(() => ask("/api/do", { tool, args }))) && (label && say(`${label}: done`), true),
       title: (id) => state.value.tasks.find((t) => t.id === id)?.title ?? id,
-      open: (link) => (link.kind === "page" ? ((finding.value = false), (links.value = []), (location.hash = link.id)) : (links.value = [...links.value, link])),
+      open: (link) => {
+        if (links.value.length === 0) side.value = besides() ? (pressedAt > innerWidth / 2 ? "left" : "right") : "";
+        return side.value && link.kind !== "page" ? void (links.value = [link]) : hub.follow(link);
+      },
+      /** Opens it from the popup, which then has a way back. */
+      follow: (link) => (link.kind === "page" ? ((finding.value = false), (links.value = []), (location.hash = link.id)) : void (links.value = [...links.value, link])),
+      /** Goes to another place of the app and closes what is open, also when it is the address that the page has already. */
+      go: (hash) => { (links.value = []), (side.value = ""); if (location.hash !== hash) return void (location.hash = hash); route.part = "", nextTick(follow); },
       find: () => (finding.value = true),
       back: () => (links.value = links.value.slice(0, -1)),
-      shut: () => ((links.value = []), location.hash.startsWith("#open/") && history.replaceState(null, "", "#today")),
+      shut: () => ((links.value = []), (side.value = ""), location.hash.startsWith("#open/") && history.replaceState(null, "", "#today")),
       openTask: (task, tab) => hub.open({ kind: "task", id: task, tab }),
       openBatch: (batch, tab) => hub.open({ kind: "batch", id: String(batch), tab }),
       /** Opens the drawing board. Gives the drawing as a file, or null. */
       draw: (ask) => new Promise((done) => (board.value = { ...ask, done: (file) => ((board.value = null), done(file)) })),
-      write: (to, text, on) => (to === "chat" ? tryTo(() => ask("/api/chat", { text, on })) : hub.act("message_task", { task: to, body: text }, "Sent")),
+      write: (to, text, on, request) => (to === "chat" ? tryTo(() => ask("/api/chat", { text, on, request })) : hub.act("message_task", { task: to, body: text }, "Sent")),
       attach: async (file) => {
         try {
           const reply = await fetch(`/api/file?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "X-Harness": "1" }, body: file });
@@ -145,7 +168,7 @@ const App = {
       if (asked && !board.value && links.value.length === 0) (e.preventDefault(), (finding.value = true));
     };
     onMounted(() => {
-      addEventListener("keydown", key);
+      addEventListener("keydown", key), addEventListener("click", pressed, true);
       follow();
       addEventListener("hashchange", follow);
       read();
@@ -156,13 +179,13 @@ const App = {
     onUnmounted(() => feed.close());
     const needs = computed(() => (state.value ? state.value.needs.length : 0));
     watch(needs, (n) => (document.title = n ? `(${n}) Hamlet` : "Hamlet"));
-    return { state, online, note, links, board, finding, wrong, route, needs, screens: computed(() => SCREENS.filter(([n]) => n !== "guide" || state.value?.guide)), home: computed(() => PARTS.some(([n]) => n === route.name) || (route.name === "guide" && !state.value?.guide)), screen: computed(() => SCREENS.find(([n]) => n === route.name)?.[2]) };
+    return { side, state, online, note, links, board, finding, wrong, route, needs, screens: computed(() => SCREENS.filter(([n]) => n !== "guide" || state.value?.guide)), home: computed(() => PARTS.some(([n]) => n === route.name) || (route.name === "guide" && !state.value?.guide)), screen: computed(() => SCREENS.find(([n]) => n === route.name)?.[2]) };
   },
   template: `<div class="frame" :class="{ home, guided: state?.guide }"><header class="top"><a href="#today" class="mark"><img src="/hamlet.svg" alt="" />Hamlet</a><span class="mute">{{ state?.project }}</span>
       <nav aria-label="Screens"><a v-for="[n, w] in screens" :key="n" :href="'#' + n" :aria-current="(n === 'today' ? home : route.name === n) ? 'page' : null">{{ w }}<span v-if="n === 'today' && needs" class="count" :class="{ long: needs > 9 }">{{ needs }}</span></a></nav>
       <button class="search" aria-keyshortcuts="/ Meta+K Control+K" @click="finding = true"><span>Search</span><kbd>/</kbd></button><span class="live" :class="{ off: !online }" role="status">{{ online ? "Live" : "Not connected. Showing the last thing it said." }}</span></header>
     <main v-if="!state"><p class="empty">{{ wrong || "Loading…" }}</p></main><Home v-else-if="home" /><main v-else><component :is="screen" /></main></div>
-    <Selection /><Find v-if="finding && state" @close="finding = false" /><Popup v-if="links.length && state" :links="links" /><Board v-if="board" :ask="board" /><p v-if="note" :key="note.text" class="toast" :class="{ bad: note.bad }" role="status" popover="manual" v-over>{{ note.text }}</p>`,
+    <Selection /><Find v-if="finding && state" @close="finding = false" /><Popup v-if="links.length && state" :links="links" :side="side" /><Board v-if="board" :ask="board" /><p v-if="note" :key="note.text" class="toast" :class="{ bad: note.bad }" role="status" popover="manual" v-over>{{ note.text }}<button v-if="note.undo && (!links.length || side)" type="button" @click="$event.detail > 1 || note.undo()">Undo</button></p>`,
 };
 
 const app = createApp(App);
