@@ -41,7 +41,7 @@ These work at once, with no restart, and outlast one. Those marked with * are un
 | **Connections** | [GitHub](11-connectors.md#connect-github) on the **Work** page, and the [connectors](11-connectors.md#add-a-connector) of your Claude account, such as Linear |
 | **Theme** | The [colors](9-make-it-yours.md#change-the-colors), for the browser you are in |
 
-![The Settings page: a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)
+![The Settings page: links to its parts, a button to pause all new work, and switches for what Hamlet may do by itself](images/settings.png)
 
 <details>
 <summary>What Hamlet may do by itself</summary>

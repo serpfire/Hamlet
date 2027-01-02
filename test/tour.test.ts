@@ -56,9 +56,9 @@ test("each question is asked beside the thing it is about, and only an answer th
   // A comment is typed letter by letter, as a person does it: `fill` never presses a key.
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.mouse.click(40, 40);
-  await page.keyboard.type("Too big\n");
-  for (const from = Date.now(); !/Too big/.test(sent().join()) && Date.now() - from < 5000; ) await page.waitForTimeout(50);
-  assert.match(sent().join(), /Too big/);
+  await page.keyboard.type("Too\nbig"), await page.keyboard.press("Control+Enter");
+  for (const from = Date.now(); !/Too\nbig/.test(sent().join()) && Date.now() - from < 5000; ) await page.waitForTimeout(50);
+  assert.match(sent().join(), /Too\nbig/, "Enter alone is a new line");
 
   // The same question keeps its answer, and an answer to one that was replaced is refused.
   await previews.ask("s/a", about, [title, { ...menu, ask: "Is the word Send clear?" }]);

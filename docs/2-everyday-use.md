@@ -26,6 +26,8 @@ Three phrases that change what it does:
 **Send** goes to the orchestrator, which decides how to do it. **Quick change** makes what you wrote into one small task at once, with no plan. Use
 it for a wording, a color or a small bug you can describe in a sentence. It is checked and reviewed like all else.
 
+**Command+Return**, or **Ctrl+Enter**, sends too. Return alone starts a new line. The buttons above your words make them bold, code, a list or a quote.
+
 </details>
 
 <details>
@@ -38,7 +40,7 @@ it for a wording, a color or a small bug you can describe in a sentence. It is c
 
 ## Look at screens while they are built
 
-When a task changes a screen, it shows up under **Screens to look at**, often with a question or two. Press **See it and answer** to open that agent's own
+When a task changes a screen, it shows up under **Work to preview**, often with a question or two. Press **See it and answer** to open that agent's own
 version of your app.
 
 ![A preview of a menu page with a question about its columns and two answers to pick from](images/preview-question.png)
@@ -83,7 +85,7 @@ Previews need the `preview` setting, which says how to start your app. The pract
 
 ## Answer the cards
 
-A number beside **Today** means something needs you. Each card says what it is about, recommends one option, and says what happens if you do nothing.
+A number beside **Today** means something needs you. Each card says what it is about, recommends one option, and says what happens if you do nothing. One card is open at a time. Answer it and the next one opens, or press another to go there first. What you wrote in a folded card is kept.
 
 ![A card that asks how big a discount should be, with a recommendation and what each choice would do](images/card.png)
 
@@ -277,12 +279,15 @@ To change what it may start:
 **Board**, on **Work**, shows all your work in four columns. **Up next** is what Hamlet takes first, and then come **Building**, **Landing** and **Live**. Press **Later** to open what nobody has put in order yet. One square is one issue, and
 an empty square is one that waits for other work, so the size of a pile says how much there is.
 
-![The board: what is up next, being built, landing and live](images/board.png)
+![The board by epic: what is up next, being built, landing and live](images/board.png)
 
 To have something done sooner, open **Later** and drag its card into **Up next**, or press **Add to Up next**. Hamlet takes from the top. Drag the cards there to change the order, or back to **Later** to take one off. **Undo** stands at the foot of the page for a moment after each change. While it has something in it, Hamlet starts nothing else by itself.
 
 Each card under **Later** is a part of your app. Press it to open it where it stands: first its smaller parts, then the single issues. Any of them can go into **Up next** by itself. A part that is up next takes in the issues about it that are opened later. Press an issue to read it, as
 everywhere in Hamlet, or to put it or its epic first. If it is in the wrong part, choose another one there, and it stays in that.
+
+If some of your issues have sub-issues, they are epics, and **Group by** at the top right can show the board by **Epic** instead. Each card says how much of its epic is live, and holds the smaller epics and issues in it. What is in no epic has a card of its own. **Up next** keeps its order
+either way.
 
 The dates say when something is done if Hamlet goes on as it did in the last two weeks. They are a rough guide.
 

@@ -28,18 +28,28 @@ const SAYS = { stuck: "Stopped, and Hamlet is on it", asks: "Waiting for another
 /** How long a press on a button, or one more on a card that has just opened, still belongs to the one before it, whatever has come under it. And how long it goes on with the card that an arrow moved. */
 const SETTLES_MS = 400, SAME_MS = 1500;
 /** What the page shows, what was open in it and how far down it was, for whoever goes to another page and comes back. */
-const kept = { view: shallowRef(null), near: shallowReactive({}), opened: reactive(new Set()), needs: new Map(), y: 0, later: ref(false), swarm: ref(""), stage: ref("next") };
+const kept = { view: shallowRef(null), near: shallowReactive({}), opened: reactive(new Set()), needs: new Map(), y: 0, later: ref(false), swarm: ref(""), stage: ref("next"), by: ref(localStorage.getItem("hamlet.work.by") === "epic" ? "epic" : "part") };
+/** Whether the board can show its work by epic: no tracker, no epics, and one swarm alone is not split up. */
+const hasEpics = computed(() => Boolean(kept.view.value?.epics?.length));
+/** What the cards of the board stand for. */
+export const GroupBy = {
+  setup() {
+    const s = inject("hub").state, pick = (by) => { kept.by.value = by, localStorage.setItem("hamlet.work.by", by); };
+    return { by: kept.by, pick, WAYS: [["part", "Part of the app"], ["epic", "Epic"]], shows: computed(() => hasEpics.value && !s.value.swarms.some((w) => w.id === kept.swarm.value && !w.hidden && w.state !== "done")) };
+  },
+  template: `<div v-if="shows" class="w-by"><span id="w-by">Group by</span><div class="w-views" role="group" aria-labelledby="w-by"><button v-for="[k, name] in WAYS" :key="k" type="button" :aria-pressed="by === k" @click="pick(k)">{{ name }}</button></div></div>`,
+};
 /** The parts of the app that a piece of work in hand touches, by what the board read last. */
 export const touchedBy = (task) => [...new Set(kept.view.value?.live.find((l) => l.task === task)?.touches.map((a) => a.split("/")[0]) ?? [])];
 
 /** As many squares as there are issues, or of very many one for every ten, so that no pile runs off the page. Those that wait for other work are empty. */
 const ROW = 25, STEP = 12;
 const Squares = {
-  props: { n: Number, waits: { type: Number, default: 0 }, look: String },
+  props: { n: Number, waits: { type: Number, default: 0 }, look: String, per: Number },
   setup(props) {
     const board = inject("board");
     return { drawn: computed(() => {
-      const of = board.unit.value, all = Math.max(1, Math.round(props.n / of)), empty = Math.min(all, Math.round(props.waits / of)), at = (i) => [(i % ROW) * STEP, Math.floor(i / ROW) * STEP];
+      const of = props.per ?? board.unit.value, all = Math.max(1, Math.round(props.n / of)), empty = Math.min(all, Math.round(props.waits / of)), at = (i) => [(i % ROW) * STEP, Math.floor(i / ROW) * STEP];
       return { box: `0 0 ${ROW * STEP - 3} ${Math.ceil(all / ROW) * STEP - 3}`, full: Array.from({ length: all - empty }, (_, i) => `M${at(i).join(" ")}h9v9h-9z`).join(""), empty: Array.from({ length: empty }, (_, i) => { const [x, y] = at(all - empty + i); return `M${x + 1} ${y + 1}h7v7h-7z`; }).join("") };
     }) };
   },
@@ -61,7 +71,7 @@ const Some = {
 /** A card that opens where it stands. `id` is what it is called in the list of what is up next, for one that can be put there. With `issue` it is one issue, and opens its popup. */
 const Card = {
   components: { Squares },
-  props: { k: String, name: String, id: String, n: Number, waits: Number, look: String, place: Number, need: String, issue: Object },
+  props: { k: String, name: String, id: String, n: Number, waits: Number, look: String, place: Number, need: String, issue: Object, per: Number },
   setup(props) {
     const board = inject("board"), box = ref(null), level = inject("level", 3);
     provide("level", Math.min(level + 1, 6));
@@ -70,7 +80,7 @@ const Card = {
   },
   template: `<article ref="box" class="board-card" :class="{ 'b-opened': open, 'b-away': id && board.held.value === id, 'b-lit': board.lit.value === k }" :data-k="k" :data-id="id" @pointerdown="id && board.grab($event, id, name)">
       <div class="b-head-of" @click="turn"><div class="b-line"><span v-if="place" class="b-place">{{ place }}</span><component :is="'h' + level" class="b-name"><button type="button" :aria-expanded="issue ? null : open" :aria-haspopup="issue ? 'dialog' : null" @click.stop="turn">{{ name }}</button></component><strong v-if="n !== undefined">{{ many(n) }}</strong><span v-if="n !== undefined" class="unseen">{{ n === 1 ? "issue" : "issues" }}{{ waits ? ", " + waits + (waits === 1 ? " waits" : " wait") + " for other work" : "" }}</span><span v-if="!issue" class="b-go" aria-hidden="true">›</span></div>
-        <slot name="about" /><Squares v-if="n && !open" :n="n" :waits="waits" :look="look" /><slot name="time" /></div>
+        <slot name="about" /><Squares v-if="n && !open" :n="n" :waits="waits" :look="look" :per="per" /><slot name="time" /></div>
       <div v-if="$slots.do" class="b-do"><slot name="do" /></div><p v-if="board.reading.value === k" class="mute">Reading…</p><div v-if="open" class="b-inside"><slot /></div></article>`,
 };
 
@@ -121,10 +131,12 @@ const Up = {
     const about = computed(() => (props.a.gone ? "There is no such part any more." : props.a.part?.includes("/") && !props.a.part.endsWith(ALONE) ? `Part of ${props.a.part.split("/")[0]}` : { several: some(props.a.items.length, "issue", "issues"), item: props.a.first[0] + props.a.first[1] > 0 ? `One issue, and ${props.a.first[0] + props.a.first[1]} to be done first` : "One issue" }[props.a.kind] ?? ""));
     /** One issue, unless something has to be done before it: then the card opens, and shows that and the issue. */
     const one = computed(() => (props.a.kind === "item" ? { id: props.a.items[0], title: props.a.name, stands: props.a.waits ? "waits" : "ready" } : null));
-    return { board, col, c, one, about, due, many, needIn, BEFORE, id: computed(() => keyOf(props.a)), late: computed(() => props.a.by && props.a.ends && props.a.ends > new Date(`${props.a.by}T23:59`).getTime()) };
+    /** An epic looked like a part of the app here, as nothing said what it is. */
+    const far = computed(() => (props.a.kind === "epic" ? ["Epic", props.a.items.length === 1 && board.farOf(props.a.items[0])].filter(Boolean).join(", ") : ""));
+    return { board, far, col, c, one, about, due, many, needIn, BEFORE, id: computed(() => keyOf(props.a)), late: computed(() => props.a.by && props.a.ends && props.a.ends > new Date(`${props.a.by}T23:59`).getTime()) };
   },
   template: `<Card :k="'next|' + id" :id="id" :name="a.name" :place="i + 1" :n="(a.kind === 'item' && a.n < 2) || a.n === null ? undefined : a.n" :waits="a.waits" :need="a.gone || one || !c ? null : needIn(c, col)" :issue="one && a.first[0] + a.first[1] === 0 ? one : null">
-      <template #about><p v-if="about" class="mute">{{ about }}</p></template>
+      <template #about><p v-if="about || far" class="mute">{{ about || far }}</p></template>
       <template #time><p v-if="a.n === 0 && a.above" class="mute">{{ a.kind === "item" ? "It is taken with what comes before it." : (a.above === 1 ? "Its issue is" : "Its " + many(a.above) + " issues are") + " taken with what comes before it." }}</p><p v-else-if="a.n === 0 && a.above === 0" class="mute">Nothing is left to start.</p><p v-else-if="a.day">Done by {{ a.day }}</p><p v-if="a.hand && (a.n === 0 || a.kind === 'item')" class="mute">{{ a.kind === "item" ? "It is being built." : many(a.hand) + (a.hand === 1 ? " is" : " are") + " being built." }}</p><p v-if="a.by" :class="late || due(a.by).late ? 'warn' : 'mute'">{{ due(a.by).text }}</p></template>
       <template #do><button type="button" :disabled="i === 0" :aria-label="'Move ' + a.name + ' up'" @click="board.step($event, id, -1)">↑</button><button type="button" :disabled="last" :aria-label="'Move ' + a.name + ' down'" @click="board.step($event, id, 1)">↓</button><button type="button" :aria-label="(a.gone ? 'Take it off: ' : 'Back to Later: ') + a.name" @click="board.put(id, -1, a.name, $event)">{{ a.gone ? "Take it off" : "Back to Later" }}</button></template>
       <Goes v-if="!a.gone" :id="id" /><Card v-if="a.first[0] + a.first[1]" :k="'next|' + id + '|first'" name="Has to be done first" :n="a.first[0] + a.first[1]" :waits="a.first[1]" :need="BEFORE + id"><template #about><p class="mute">{{ a.part === null ? "It waits for this." : "It is in other parts, and this one waits for it." }}</p></template><Inside :k="'next|' + id + '|first'" :c="{ at: BEFORE + id }" :col="col" /></Card>
@@ -141,6 +153,15 @@ const Task = {
     return { stands, far, minutes: (ms) => Math.round(ms / 60_000), yours: computed(() => (hand.value?.asks === "screen" ? "Needs your look" : "Needs you")), odd: computed(() => hand.value?.odd.find((o) => !["tokens", "tries", "stopped"].includes(o.kind))), says: computed(() => SAYS[stands.value] ?? (hand.value && doingNow(hand.value)) ?? word(props.l.state)) };
   },
   template: `<article class="board-card b-task" :data-stands="stands"><h3><Go :to="{ kind: 'task', id: l.task }" tab="about">{{ l.title }}</Go></h3><p class="b-state"><i></i><b><a v-if="stands === 'yours'" href="#today">{{ yours }}</a><template v-else>{{ says }}</template></b><span v-if="far" class="mute">{{ minutes(far.took) }} of {{ minutes(far.usual) }} min</span></p><div v-if="far" class="b-far" aria-hidden="true"><i :style="{ width: Math.min(100, 100 * far.took / far.usual) + '%' }"></i></div><p v-if="odd" class="warn">{{ odd.text }}</p></article>`,
+};
+/** What one epic has in hand, on its way in or live, as one card that holds its changes. What needs somebody is said on it while it is closed. */
+const Group = {
+  components: { Card, Go, Loose, Task },
+  props: { g: Object, col: String, look: String },
+  setup: () => ({ board: inject("board"), hub: inject("hub"), SAYS, some }),
+  template: `<Card :k="col + '|epic:' + (g.epic ?? '')" :name="g.name" :n="g.rows.length" :look="look" :per="1"><template #about><p v-if="board.farOf(g.epic)" class="mute">{{ board.farOf(g.epic) }}</p></template>
+      <template #time><p v-if="g.yours" class="warn">{{ some(g.yours, "change needs", "changes need") }} you</p><p v-if="g.stuck" class="bad">{{ some(g.stuck, "change", "changes") }} stopped, and Hamlet is on it</p><p v-if="g.time">{{ g.time }}</p></template>
+      <template v-for="r in g.rows" :key="r.task"><Task v-if="col === 'now'" :l="r" /><Loose v-else-if="r.says" :c="r" /><article v-else class="board-card b-task"><h3><Go :to="{ kind: 'task', id: r.task }" tab="about">{{ r.title }}</Go></h3><p v-if="r.leg">{{ r.leg.time }}. <button v-if="r.leg.batch" class="link" :aria-label="r.leg.name + ': see batch ' + r.leg.batch.id" @click="hub.openBatch(r.leg.batch.id)">{{ r.leg.name }}</button><span v-else class="mute">{{ r.leg.name }}</span></p><p v-else class="mute">{{ r.when }}</p></article></template></Card>`,
 };
 /** What is up next, in its order. */
 const UpNext = {
@@ -261,10 +282,10 @@ const STAGES = [["next", "Up next"], ["now", "Building"], ["landing", "Landing"]
 const WEEK = 7 * 86_400_000;
 
 export const WorkBoard = {
-  components: { Card, Go, Inside, Leg, Loose, Names, Pause, Some, Task, Times, UpNext },
+  components: { Card, Go, Group, Inside, Leg, Loose, Names, Pause, Some, Task, Times, UpNext },
   props: { look: { type: String, default: "board" } },
   setup(props) {
-    const hub = inject("hub"), s = hub.state, { view, near, opened, needs, later: laterOpen, swarm, stage } = kept, wrong = ref(""), reading = ref(""), lit = ref(""), root = ref(null), narrow = matchMedia("(max-width: 660px)"), phone = ref(narrow.matches);
+    const hub = inject("hub"), s = hub.state, { view, near, opened, needs, later: laterOpen, swarm, stage, by } = kept, wrong = ref(""), reading = ref(""), lit = ref(""), root = ref(null), narrow = matchMedia("(max-width: 660px)"), phone = ref(narrow.matches);
     let here = true, turn = 0, timer, soon, from = null, last = null, settled = null, lands = null;
     const load = async (need) => {
       const of = view.value.at;
@@ -313,7 +334,8 @@ export const WorkBoard = {
       const up = new Map(), later = [c.ready, c.waits];
       const take = (i, [r, w]) => { const had = up.get(i) ?? [0, 0]; up.set(i, [had[0] + r, had[1] + w]), (later[0] -= r), (later[1] -= w); };
       for (const [n, r, w] of c.up) if (known.value[n] !== null) take(known.value[n], [r, w]);
-      for (const [i, part] of fresh.value) {
+      if (c.at.startsWith(EPIC)) { const i = where.value.get(c.at.slice(EPIC.length)); if (i !== undefined && !known.value.includes(i)) take(i, [...later]); }
+      else for (const [i, part] of fresh.value) {
         if (holds(part, base(c.at)) && (!part.endsWith(ALONE) || c.at === part || !c.parts?.length)) take(i, [...later]);
         else if (holds(c.at, base(part))) { const inner = countOf(part); if (inner) take(i, split(inner).up.get(i) ?? [0, 0]); }
       }
@@ -329,7 +351,9 @@ export const WorkBoard = {
     /** How long so much work takes at the pace of the last days, for as long as there is one to go by. */
     const takes = (n) => { const d = n / pace.value; return pace.value === 0 || n === 0 ? null : d < 0.3 ? "A few hours" : d < 0.75 ? "About half a day" : d < 1.5 ? "About a day" : d < 60 ? `About ${Math.round(d)} days` : `About ${Math.round(d / 30)} months`; };
     const dayOf = (at) => { const on = new Date(at); return on.toDateString() === new Date().toDateString() ? "today" : on.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }); };
-    const sorted = (col) => all.value.map((c) => { const [r, w] = col.count(c); return { c, name: c.name, n: r + w, waits: w }; }).filter((x) => x.n > 0).sort((a, b) => (a.c.at === "") - (b.c.at === "") || b.n - a.n);
+    /** The cards of Later and Live: the parts of the app, or the epics and what is in none. */
+    const byEpic = computed(() => by.value === "epic" && hasEpics.value && picked.value === null), piles = computed(() => (byEpic.value ? [...view.value.epics, view.value.apart] : all.value)), loose = (c) => c.at === "" || c.at === EPIC;
+    const sorted = (col) => piles.value.map((c) => { const [r, w] = col.count(c); return { c, name: c.name, n: r + w, waits: w }; }).filter((x) => x.n > 0).sort((a, b) => loose(a.c) - loose(b.c) || b.n - a.n);
     const later = computed(() => sorted(LATER)), done = computed(() => sorted(DONE)), aside = computed(() => sorted(ASIDE)), sum = (list) => list.reduce((n, x) => n + x.n, 0);
     const next = computed(() => {
       let before = 0;
@@ -352,6 +376,19 @@ export const WorkBoard = {
     /** The newest batch that is over, when it stopped and somebody may have to do something about it. */
     const broke = computed(() => (over.value[0]?.state === "failed" && picked.value === null ? over.value[0] : null));
     const timeOf = (at) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : new Date(at).toLocaleDateString([], { month: "short", day: "numeric" }));
+    /** How much of an epic is live, of all that is in it. */
+    const epicAt = computed(() => new Map((view.value?.epics ?? []).map((c) => [c.at.slice(EPIC.length), c]))), farOf = (id) => { const c = epicAt.value.get(id); return c ? `${many(c.done)} of ${many(["done", "going", "stuck", "built", "begun", "ready", "waits", "aside"].reduce((n, x) => n + c[x], 0))} live` : ""; };
+    /** These changes by their epic, in the order of the first of each, and last what is in none. */
+    const grouped = (rows, more = () => ({})) => [...Map.groupBy(rows, (r) => r.epic ?? null)].sort(([a], [b]) => (a === null) - (b === null)).map(([epic, its]) => ({ epic, name: epicAt.value.get(epic)?.name ?? "In no epic", rows: its, ...more(its) }));
+    const groups = computed(() => {
+      if (!byEpic.value) return null;
+      const of = new Map(view.value.live.map((l) => [l.task, l.epic])), called = (r) => ({ ...r, epic: of.get(r.task) ?? view.value.landed[r.task] ?? null }), count = (its, x) => its.filter((l) => standsOf(l) === x).length;
+      return {
+        now: grouped(building.value, (its) => ({ yours: count(its, "yours"), stuck: count(its, "stuck") })),
+        landing: grouped([...landing.value.legs.flatMap((l) => l.rows.map((r) => ({ ...r, leg: l }))), ...landing.value.loose].map(called), (its) => ({ time: its[0].leg?.time ?? its[0].says })),
+        done: grouped(shipped.value.filter((x) => x.at > Date.now() - WEEK).map((x) => ({ ...called(x), when: timeOf(x.at) })), (its) => ({ time: `Latest ${its[0].when}` })),
+      };
+    });
     const counts = computed(() => ({ next: picked.value ? planned.value.length : next.value.reduce((n, a) => n + (a.n ?? 1), 0), now: building.value.length, landing: landing.value.count, done: week.value }));
 
     /** Opens or closes a card where it stands. What it holds is read first, so that it opens once and to its full height. */
@@ -449,6 +486,8 @@ export const WorkBoard = {
     const show = async (at) => {
       if (!at || !view.value || props.look !== "board") return;
       swarm.value = "";
+      // An address names a part of the app, or something that is up next, which stands there either way.
+      if (at !== "later" && !where.value.has(at)) by.value = "part";
       if (at === "later") return void ((laterOpen.value = true), (stage.value = "next"), await nextTick(), document.querySelector('[data-col="later"]')?.scrollIntoView({ block: "start" }));
       // Something that is up next and no part of the app, such as an epic.
       if (where.value.has(at)) { stage.value = "next", await nextTick(); const card = document.querySelector(`[data-k="${CSS.escape(`next|${at}`)}"]`); card?.scrollIntoView({ block: "start" }), card?.querySelector("button")?.focus({ preventScroll: true }), (lit.value = `next|${at}`); return; }
@@ -472,30 +511,30 @@ export const WorkBoard = {
     /** Where an issue is shown: with what Hamlet does for it, when it has it in hand or finished it. */
     const to = ({ id, task = view.value.live.find((l) => l.item === id)?.task }) => (task ? { kind: "task", id: task } : { kind: "item", id: `${view.value.tracker}:${id}` });
     const drag = dragging(put, areas, hub.say);
-    provide("board", { at: computed(() => hub.route.part), view, areas, orders, opened, near, want, settle, standsOf, reading, lit, unit, toggle, put, step, show, to, pop: (i) => hub.open({ ...to(i), tab: "about" }), nextOf, countOf, upIn, idOf: (c) => (c.at === "" ? undefined : c.at.startsWith(EPIC) ? c.at.slice(EPIC.length) : `${PART}${c.at}`), ...drag });
-    return { standsOf, laterOpen, swarm, picked, stage, STAGES, counts, building, landing, shipped, week, over, broke, timeOf, BATCH, hub, s, view, wrong, root, phone, pressed, scrolled, read, later, done, aside, next, live, planned, sum, takes, lately, pace, unit, many, some, orders, needIn, LATER, ASIDE, DONE, PART, ...drag, to, grabs: (c) => (orders.value && c.at !== "" ? `${PART}${c.at}` : undefined), put };
+    provide("board", { farOf, at: computed(() => hub.route.part), view, areas, orders, opened, near, want, settle, standsOf, reading, lit, unit, toggle, put, step, show, to, pop: (i) => hub.open({ ...to(i), tab: "about" }), nextOf, countOf, upIn, idOf: (c) => (c.at === "" ? undefined : c.at.startsWith(EPIC) ? c.at.slice(EPIC.length) : `${PART}${c.at}`), ...drag });
+    return { byEpic, groups, farOf, epicOf: (c) => c.at.slice(EPIC.length), standsOf, laterOpen, swarm, picked, stage, STAGES, counts, building, landing, shipped, week, over, broke, timeOf, BATCH, hub, s, view, wrong, root, phone, pressed, scrolled, read, later, done, aside, next, live, planned, sum, takes, lately, pace, unit, many, some, orders, needIn, LATER, ASIDE, DONE, PART, ...drag, to, grabs: (c) => (!orders.value || loose(c) ? undefined : c.at.startsWith(EPIC) ? c.at.slice(EPIC.length) : `${PART}${c.at}`), put };
   },
   template: `<div ref="root" class="work-board" @click.capture="pressed" @wheel.passive="scrolled" @touchmove.passive="scrolled" @dragstart.prevent><p v-if="wrong" class="said" role="status">The tracker could not be read: {{ wrong }}</p><p v-if="!view" class="empty">{{ wrong ? "" : "Sorting the work into the parts of the app…" }}</p>
       <p v-if="view && picked" class="b-only"><span>Only <strong>{{ picked.goal }}</strong></span><a :href="'#work/swarms/' + encodeURIComponent(picked.id)">See its map</a><button type="button" @click="swarm = ''">Show all work</button></p>
       <Times v-if="view && look === 'time'" :next="next" :building="building" :landing="landing" :planned="planned" :shipped="shipped" :stands-of="standsOf" :later="orders ? sum(later) : null" />
-      <template v-else-if="view"><Names v-if="view.named === 'folders'" :view="view" @changed="read" />
+      <template v-else-if="view"><Names v-if="view.named === 'folders' && !byEpic" :view="view" @changed="read" />
         <div v-if="phone" class="b-stages" role="group" aria-label="Show one stage"><button v-for="[k, w] in STAGES" :key="k" type="button" :aria-pressed="stage === k" @click="stage = k"><strong>{{ many(counts[k]) }}</strong>{{ k === 'next' && picked ? "To start" : w }}</button></div>
         <div class="b-columns" :class="{ 'b-five': laterOpen && orders && !picked && view.tracker, 'b-three': !picked && !view.tracker }" :data-stage="stage">
           <section v-if="view.tracker && !picked && (laterOpen || !orders)" data-col="later" :class="{ 'b-over': back }"><div class="b-top"><h2 tabindex="-1">Later</h2><strong>{{ many(sum(later)) }}</strong><span class="unseen">issues</span></div><p class="b-key mute"><span><i class="b-sq"></i>{{ unit === 1 ? "One issue" : unit + " issues" }}</span><span><i class="b-sq b-waits"></i>Waits for other work</span></p>
-            <Some v-slot="{ x }" :all="later" :most="8" :by="(x) => x.c.at"><Card :k="'later|' + x.c.at" :id="grabs(x.c)" :name="x.name" :n="x.n" :waits="x.waits" :need="needIn(x.c, LATER)"><template #time><p v-if="takes(x.n)" class="mute">{{ takes(x.n) }} of work</p></template><template v-if="grabs(x.c)" #do><button type="button" :aria-label="'Add to Up next: ' + x.name" @click="put(PART + x.c.at, Infinity, x.name, $event)">Add to Up next</button></template><Inside :k="'later|' + x.c.at" :c="x.c" :col="LATER" /></Card></Some><p v-if="!later.length" class="mute">Nothing is left here.</p>
+            <Some v-slot="{ x }" :all="later" :most="8" :by="(x) => x.c.at"><Card :k="'later|' + x.c.at" :id="grabs(x.c)" :name="x.name" :n="x.n" :waits="x.waits" :need="needIn(x.c, LATER)"><template v-if="byEpic && farOf(epicOf(x.c))" #about><p class="mute">{{ farOf(epicOf(x.c)) }}</p></template><template #time><p v-if="takes(x.n)" class="mute">{{ takes(x.n) }} of work</p></template><template v-if="grabs(x.c)" #do><button type="button" :aria-label="'Add to Up next: ' + x.name" @click="put(grabs(x.c), Infinity, x.name, $event)">Add to Up next</button></template><Inside :k="'later|' + x.c.at" :c="x.c" :col="LATER" /></Card></Some><p v-if="!later.length" class="mute">Nothing is left here.</p>
             <details v-if="aside.length" class="b-apart"><summary>{{ many(sum(aside)) }} put off</summary><Card v-for="x in aside" :key="x.c.at" :k="'aside|' + x.c.at" :name="x.name" :n="x.n" look="b-aside" :need="needIn(x.c, ASIDE)"><Inside :k="'aside|' + x.c.at" :c="x.c" :col="ASIDE" /></Card></details>
-            <Names v-if="view.named !== 'folders'" :view="view" @changed="read" /></section>
+            <Names v-if="view.named !== 'folders' && !byEpic" :view="view" @changed="read" /></section>
           <section v-if="picked" data-col="next"><div class="b-top"><h2 tabindex="-1">To start</h2><strong>{{ planned.length }}</strong></div><article v-for="l in planned" :key="l.task" class="board-card b-task"><h3><Go :to="{ kind: 'task', id: l.task }" tab="about">{{ l.title }}</Go></h3></article><p v-if="!planned.length" class="mute">Everything in it has begun.</p></section>
           <UpNext v-else-if="orders" :next="next" :gap="gap" :waits="s.waitsForChoice" :later="view.tracker ? sum(later) : null" :open="laterOpen" @later="laterOpen = !laterOpen" />
           <section data-col="now"><div class="b-top"><h2 tabindex="-1">Building</h2><strong>{{ building.length }}</strong></div>
-            <Task v-for="l in building" :key="l.task" :l="l" /><p v-if="!building.length" class="mute">Nothing is being built.</p>
+            <template v-if="groups"><Group v-for="g in groups.now" :key="g.epic" :g="g" col="now" look="b-now" /></template><Task v-for="l in groups ? [] : building" :key="l.task" :l="l" /><p v-if="!building.length" class="mute">Nothing is being built.</p>
             <details v-if="planned.length && !picked" class="b-apart"><summary>{{ planned.length }} more to come</summary><ul><li v-for="l in planned" :key="l.task"><Go :to="{ kind: 'task', id: l.task }" tab="about">{{ l.title }}</Go></li></ul></details>
             <details v-if="view.begun.length && !picked" class="b-apart"><summary>{{ view.begun.length }} started outside Hamlet</summary><ul><li v-for="b in view.begun" :key="b.id"><Go :to="to(b)" tab="about">{{ b.title }}</Go></li></ul></details></section>
           <section data-col="landing"><div class="b-top"><h2 tabindex="-1">Landing</h2><strong>{{ landing.count }}</strong><Pause /></div>
-            <Leg v-for="l in landing.legs" :key="l.key" :l="l" /><Loose v-for="c in landing.loose" :key="c.task" :c="c" /><p v-if="!landing.count" class="mute">Nothing is in line.</p></section>
+            <template v-if="groups"><Group v-for="g in groups.landing" :key="g.epic" :g="g" col="landing" look="b-lands" /></template><template v-else><Leg v-for="l in landing.legs" :key="l.key" :l="l" /><Loose v-for="c in landing.loose" :key="c.task" :c="c" /></template><p v-if="!landing.count" class="mute">Nothing is in line.</p></section>
           <section data-col="done"><div class="b-top"><h2 tabindex="-1">Live</h2><strong>{{ week }}</strong><span class="mute">this week</span></div>
             <article v-if="broke" class="board-card b-task" data-stands="stuck"><h3><Go :to="{ kind: 'batch', id: String(broke.id) }">Batch {{ broke.id }} stopped</Go></h3><p class="mute">{{ broke.note.split("\\n")[0] }}</p></article>
-            <div v-if="shipped.length" class="b-live"><Some v-slot="{ x }" :all="shipped" :most="6" :by="(x) => x.task"><p><Go :to="{ kind: 'task', id: x.task }" tab="about">{{ x.title }}</Go><span class="mute">{{ timeOf(x.at) }}</span></p></Some></div><p v-else class="mute">Nothing has gone live yet.</p>
-            <details v-if="done.length && !picked" class="b-apart b-finished"><summary>By part of the app, {{ view.days }} days</summary><Card v-for="x in done" :key="x.c.at" :k="'done|' + x.c.at" :name="x.name" :n="x.n" look="b-good" :need="needIn(x.c, DONE)"><Inside :k="'done|' + x.c.at" :c="x.c" :col="DONE" /></Card></details>
+            <template v-if="groups?.done.length"><Some v-slot="{ x }" :all="groups.done" :most="8" :by="(g) => g.epic"><Group :g="x" col="live" look="b-good" /></Some></template><div v-else-if="shipped.length" class="b-live"><Some v-slot="{ x }" :all="shipped" :most="6" :by="(x) => x.task"><p><Go :to="{ kind: 'task', id: x.task }" tab="about">{{ x.title }}</Go><span class="mute">{{ timeOf(x.at) }}</span></p></Some></div><p v-else class="mute">Nothing has gone live yet.</p>
+            <details v-if="done.length && !picked" class="b-apart b-finished"><summary>{{ byEpic ? "By epic" : "By part of the app" }}, {{ view.days }} days</summary><Card v-for="x in done" :key="x.c.at" :k="'done|' + x.c.at" :name="x.name" :n="x.n" look="b-good" :need="needIn(x.c, DONE)"><Inside :k="'done|' + x.c.at" :c="x.c" :col="DONE" /></Card></details>
             <details v-if="over.length && !picked" class="b-apart"><summary>Batches</summary><ul><li v-for="b in over" :key="b.id"><Go :to="{ kind: 'batch', id: String(b.id) }">Batch {{ b.id }}</Go> <span class="mute">{{ BATCH[b.state] }}</span></li></ul></details></section></div></template></div>`,
 };

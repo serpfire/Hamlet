@@ -2,7 +2,7 @@
 // by stage, by swarm and by time, and a change opens beside each of them. What waits to be sorted, new work and room have a
 // page of their own behind a button.
 import { computed, inject, provide } from "/vue.js";
-import { WorkBoard } from "/board.js";
+import { GroupBy, WorkBoard } from "/board.js";
 import { NewWork, Sort, useLists } from "/lists.js";
 import { useAgents } from "/now.js";
 import { Room, useRoom } from "/room.js";
@@ -26,7 +26,7 @@ export function workAt(name, rest) {
 }
 
 export const Work = {
-  components: { Swarms, WorkBoard },
+  components: { GroupBy, Swarms, WorkBoard },
   setup() {
     const hub = inject("hub"), lists = useLists(hub);
     useAgents(hub), provide("lists", lists);
@@ -34,6 +34,6 @@ export const Work = {
   },
   template: `<section v-if="page" class="w-page"><a href="#work" class="back">‹ Work</a><h1>{{ page[0] }}</h1><component :is="page[1]" /></section>
     <template v-else><div class="w-head"><h1>Work</h1><nav class="w-views" aria-label="Show the work by"><a v-for="[n, w] in VIEWS" :key="n" :href="'#work/' + n" :aria-current="hub.route.view === n ? 'page' : null">{{ w }}</a></nav>
-        <div class="row"><a class="w-room" href="#work/room">{{ room }}</a><a v-if="sorts" class="button" href="#work/sort">{{ sorts }} to sort</a><a v-else class="button" href="#work/sort">To sort</a><a class="button main" href="#work/new">New work</a></div></div>
+        <GroupBy v-if="hub.route.view === 'board'" /><div class="row"><a class="w-room" href="#work/room">{{ room }}</a><a v-if="sorts" class="button" href="#work/sort">{{ sorts }} to sort</a><a v-else class="button" href="#work/sort">To sort</a><a class="button main" href="#work/new">New work</a></div></div>
       <Swarms v-if="hub.route.view === 'swarms'" /><WorkBoard v-else :look="hub.route.view" /></template>`,
 };

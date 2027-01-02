@@ -1,5 +1,6 @@
 // What the person is asked about a screen, on the screen itself: one question at a time, with a ring around the thing it is
 // about. The panel keeps to the corner that hides least of that thing.
+import { sends } from "./keys.js";
 import { inside, movable } from "./place.js";
 import { asAsked, findSpot, onPage } from "./spot.js";
 
@@ -129,7 +130,7 @@ export function makeTour({ root, make, head, post, spotOf, take, fresh, about, l
     // It must give back nothing: an `onkeydown` that gives back false stops the letter from being typed.
     const key = (e) => {
       e.stopPropagation();
-      if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), mine());
+      if (sends(e)) (e.preventDefault(), mine());
     };
     text = Object.assign(words, { placeholder: "Or say what you would change", oninput: check, onkeydown: key });
     words.setAttribute("aria-label", "Your answer in your own words");

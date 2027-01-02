@@ -85,11 +85,12 @@ import { readNow, Zone } from "./zone.ts";
 import { atWork, spentBy } from "./at-work.ts";
 import { Progress } from "./progress.ts";
 import { batchRun, runOf, slowest } from "./timeline.ts";
+import { focusFirst } from "./order.ts";
 import { workPaused } from "./tuning.ts";
 
 const UI = join(import.meta.dirname, "..", "ui");
 const LIBS = join(import.meta.dirname, "..", "node_modules");
-const VENDOR: Record<string, string> = { "/vue.js": join(LIBS, "vue/dist/vue.esm-browser.prod.js"), "/dagre.js": join(LIBS, "@dagrejs/dagre/dist/dagre.esm.js"), "/marked.js": join(LIBS, "marked/lib/marked.esm.js"),
+const VENDOR: Record<string, string> = { "/vue.js": join(LIBS, "vue/dist/vue.esm-browser.prod.js"), "/dagre.js": join(LIBS, "@dagrejs/dagre/dist/dagre.esm.js"), "/marked.js": join(LIBS, "marked/lib/marked.esm.js"), "/tiptap.js": join(LIBS, ".draw/tiptap.js"),
   "/head.woff2": join(LIBS, "@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2"), "/body.woff2": join(LIBS, "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2") };
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
 const HEADERS = { "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
@@ -492,7 +493,7 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
     // Those on their way, with the landed ones of a batch that is still going live. A batch that is over names its own.
     cars: store.all("select c.*, t.title from cars c join tasks t on t.id = c.task where c.state in ('batched', 'queued', 'held', 'ejected') or (c.state = 'landed' and c.batch in (select id from batches where state in " + LIVE + ")) order by case c.state when 'batched' then 0 when 'queued' then 1 when 'held' then 2 when 'ejected' then 3 else 4 end, c.rank desc, c.rowid"),
     batches: store.all("select * from batches order by id desc limit 30"),
-    powers: powersNow(store), paused: queue.paused, frozen: queue.frozen, owed: queue.owed, focus: engine.focus, crowded: engine.crowded(), noGithub: noRelay ?? account?.problem() ?? null, testsWait: zone.waiting(), main: project.rules.mainProvider, tracks: project.track !== null, resting: Object.fromEntries(engine.resting()), needs: needs(engine, queue, sources).map((n) => ({ ...n, seen: n.task !== undefined && looks !== undefined && looks.stands(n.task) })), status: status(engine, queue), when: queue.forecast(),
+    powers: powersNow(store), paused: queue.paused, frozen: queue.frozen, owed: queue.owed, focus: engine.focus, next: engine.upNext, early: focusFirst(store), crowded: engine.crowded(), noGithub: noRelay ?? account?.problem() ?? null, testsWait: zone.waiting(), main: project.rules.mainProvider, tracks: project.track !== null, resting: Object.fromEntries(engine.resting()), needs: needs(engine, queue, sources).map((n) => ({ ...n, seen: n.task !== undefined && looks !== undefined && looks.stands(n.task) })), status: status(engine, queue), when: queue.forecast(),
     plans: plans.list(), screens: store.all("select l.task, t.title, t.state, l.looks, l.at from (select task, max(look) looks, max(at) at from looks group by task order by at desc limit 24) l join tasks t on t.id = l.task order by l.at desc limit 12").map((x) => ({ ...x, tour: tourOf(engine, x.task), settled: settled(engine, x.task), waits: engine.looking(x.task) })), also: looks ? Object.fromEntries(looks.shown().map((task) => [task, looks.also(task)]).filter(([, a]) => a.length > 0)) : {}, asleep: asleep(store),
     cleared: store.all("select e.at, e.ref task, e.data, t.title from events e join tasks t on t.id = e.ref where e.type = 'change.settled' and e.seq > 0 and (json_extract(e.data, '$.by') = 'orchestrator' or json_extract(e.data, '$.by') glob 'session:*') order by e.seq desc limit 12").map((e) => { const { words: why, by } = JSON.parse(e.data); return { at: e.at, task: e.task, title: e.title, why: by === "orchestrator" ? why : `By ${named(by)}: ${why}` }; }),
     spend: [...spentBy(store)].map(([task, tokens]) => ({ task, tokens })),
@@ -775,10 +776,13 @@ export async function start(file: string, options: Readonly<{ port?: number; /**
   const follow = setInterval(() => void sources.follow().catch((error) => console.error("pull requests:", error)), 60_000);
   const signIn = setInterval(() => void (account?.problem() && account.token()), 60_000);
   const order = setInterval(() => (void sources.placeTasks().catch((error) => console.error("areas:", error)), void shelf?.due().catch((error) => console.error("put-off items:", error))), 60_000);
-  /** With the loose ends below it. A tracker that does not answer keeps nobody from hearing of the free places. */
-  const sayFree = async (text: string): Promise<void> => {
-    const ends = !sources.ordered ? "" : await sources.looseEnds().then(endsWords).catch((error: Error) => (console.error("loose ends:", error), `\n\nThe loose ends could not be read: ${error.message}`));
+  /** With the loose ends below it. False when there is no tracker to take work from, or nothing in it that could start, be closed or be compared. One
+      that does not answer keeps nobody from hearing of the free places. */
+  const sayFree = async (text: string): Promise<void | false> => {
+    if (!sources.ordered) return false;
+    const ends = await sources.looseEnds().then(endsWords).catch((error: Error) => (console.error("loose ends:", error), `\n\nThe loose ends could not be read: ${error.message}`));
     const alike = await gather.news().catch((error: Error) => (console.error("items that are alike:", error), ""));
+    if (ends === "" && alike === "" && (await sources.next().then((o) => o.next.length === 0, () => false))) return false;
     tell("harness", `${text}${ends}${alike}`);
   };
   const updates = setInterval(() => { try { letGoWhenOver(store); wake(store, (text) => tell("harness", text)); queue.endPause(); fill(engine, sayFree, sources.waitsForChoice); inform(); } catch (error) { console.error("updates:", error); } }, 10_000);

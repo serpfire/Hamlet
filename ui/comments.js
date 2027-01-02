@@ -1,6 +1,7 @@
 // The comment layer on a preview. Turn it on, click a spot or drag over an area, and write: the agent building the
 // screen gets the words and the place. Or draw on the page, and it gets a picture of both. It lives in a shadow root, so the page's styles and its own never mix.
 import { copyPage } from "./copy.js";
+import { sends } from "./keys.js";
 import { beside, GRIP, hides, inside, movable, stays } from "./place.js";
 import { makeTour, TOUR_STYLE } from "./tour.js";
 
@@ -25,12 +26,12 @@ root.innerHTML = `<style>
   .pin::after { width: 8px; height: 12px; margin-top: -6px; background: inherit; transform: rotate(var(--to)) translateX(12px); }
   .pin.faint { opacity: .35; } .pin.faint:is(:hover, :focus-visible) { opacity: 1; }
   .pin.done { background: #11703c; } .pin.working { background: #8a4b00; }
-  .box { position: fixed; width: min(380px, calc(100vw - 24px)); padding: 14px; border: 1px solid #d3d7de; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px rgb(0 0 0 / .35); display: grid; gap: 10px; max-height: calc(100dvh - 24px); overflow: auto; padding-top: 0; }
-  .box.said { width: min(560px, calc(100vw - 24px)); } .box .top { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; margin: 0 -14px; padding: 10px 14px 4px; background: #fff; } .box .top button { background: #e9ebef; color: #14161a; }
+  .box { position: fixed; width: min(560px, calc(100vw - 24px)); padding: 14px; border: 1px solid #d3d7de; border-radius: 12px; background: #fff; box-shadow: 0 8px 30px rgb(0 0 0 / .35); display: grid; gap: 10px; max-height: calc(100dvh - 24px); overflow: auto; padding-top: 0; }
+  .box .top { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; margin: 0 -14px; padding: 10px 14px 4px; background: #fff; } .box .top button { background: #e9ebef; color: #14161a; }
   .top { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; } .top > p { flex: 1; } .moving .top, .moving .top .move { cursor: grabbing; }
   .top button.move { flex: none; display: grid; place-content: center; min-height: 36px; padding: 0 8px; background: none; cursor: grab; } .move svg { width: 20px; height: 12px; fill: none; stroke: #565c68; stroke-width: 3; stroke-linecap: round; }
   .box p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .box .mute { color: #565c68; }
-  textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid #a9afbb; border-radius: 8px; background: #fff; resize: vertical; }
+  textarea { width: 100%; min-height: clamp(90px, 20dvh, 170px); padding: 10px; border: 1px solid #a9afbb; border-radius: 8px; background: #fff; resize: vertical; }
   .row { display: flex; gap: 8px; } .row button:not(.main) { background: #e9ebef; color: #14161a; } .bad { color: #b3261e; }
   .sure { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 20px; border: 1px solid #d3d7de; border-radius: 12px; background: #fff; color: #14161a; box-shadow: 0 8px 30px rgb(0 0 0 / .35); pointer-events: auto; }
   .sure::backdrop { background: rgb(20 22 26 / .5); } .sure h2, .sure p { margin: 0 0 12px; } .sure h2 { font-size: 20px; font-weight: 650; } .sure .row { flex-wrap: wrap; margin-top: 4px; }
@@ -160,7 +161,7 @@ function write(x, y, w, h) {
   text.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Escape") return clear();
-    if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), go());
+    if (sends(e)) (e.preventDefault(), go());
   });
 }
 
@@ -180,7 +181,6 @@ function draw() {
       const shut = make("button", "✕ Close"), top = head(make("p", `Comment ${c.n}`, "mute"), shut);
       shut.setAttribute("aria-label", "Close");
       const b = box(top, make("p", c.text.replace(/\[\[file:\d+ [^\]]+\]\]\n?/g, "")), make("p", STATE[c.state], "mute"), ...(c.said ? [make("p", `The agent: ${c.said}`)] : []));
-      b.classList.add("said");
       b.onkeydown = (e) => void (e.key === "Escape" && (e.stopPropagation(), clear()));
       near(b, at.x, at.y);
       shut.onclick = clear;
@@ -213,8 +213,8 @@ function tell() {
   note.textContent = open > 0 ? (open === 1 ? "1 comment being fixed" : `${open} comments being fixed`) : ["running", "checking"].includes(state.state) ? "Being built" : "";
 }
 const tour = makeTour({ root, make, head, post, spotOf, take, fresh: tell, about: (r) => ((thing = r), state && draw()), leave: () => (unsent() ? sure() : leave()) });
-/** Closes the tab, which a browser allows for one that Hamlet opened. In a tab opened another way the preview goes, and a page
-   that says it is closed takes its place. */
+/** Closes the tab, which a browser allows for one that Hamlet opened. In a tab opened another way the preview goes, and a
+   page that says it is closed takes its place. */
 function leave() {
   window.close();
   const how = matchMedia("(pointer: coarse)").matches ? "." : ` with ${/Mac/.test(navigator.platform) ? "⌘W" : "Ctrl+W"}.`;

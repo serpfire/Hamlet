@@ -29,11 +29,12 @@ export type Count = Tally & Readonly<{ at: string; name: string; begun: number; 
     `gone` whether that is there no more. `kind` is what it is else: an epic or what has parts as one does, one item, or several. `before` is how much of it is in none of these, and has to be done
     first for what is. `hand` is how much of it is being worked on, and `above` how much of what is left to start counts in an area before this one. */
 export type Up = Readonly<{ name: string; items: readonly string[]; by: string | null; part: string | null; gone: boolean; kind: "part" | "epic" | "item" | "several"; ready: number; waits: number; before: readonly [ready: number, waits: number]; hand: number; above: number }>;
-/** A piece of work in hand: its task, the item it finishes, where it stands, the part it is about and all that it touches. */
-export type Live = Readonly<{ task: string; title: string; item: string | null; state: string; stands: Exclude<Stands, "begun" | "ready" | "waits" | "aside"> | "planned"; at: string | null; touches: readonly string[] }>;
+/** A piece of work in hand: its task, the item it finishes, the outermost epic that this is in, where it stands, the part it is about and all that it touches. */
+export type Live = Readonly<{ task: string; title: string; item: string | null; epic: string | null; state: string; stands: Exclude<Stands, "begun" | "ready" | "waits" | "aside"> | "planned"; at: string | null; touches: readonly string[] }>;
 /** The whole map. `loose` is what no sign places, and `begun` what somebody has in hand outside Hamlet, the latest first. `named` is who names the parts: the project's own file, Hamlet after it read
-    the app, or nobody, so that they are its folders. `file` is whether the project has a list of its own, which counts only as long as Hamlet wrote none. */
-export type AppView = Readonly<{ next: readonly Up[]; parts: readonly (Count & Readonly<{ parts: readonly Count[] }>)[]; loose: Count; live: readonly Live[]; begun: readonly Readonly<{ id: string; title: string; at: string | null }>[]; named: "project" | "hamlet" | "folders"; file: boolean; tracker: string | null; days: number; at: number }>;
+    the app, or nobody, so that they are its folders. `file` is whether the project has a list of its own, which counts only as long as Hamlet wrote none. `epics` is the same work once more, by the
+    outermost epic that each item is in, `apart` what is in none, and `landed` the epic of each task that went live in the last days. */
+export type AppView = Readonly<{ next: readonly Up[]; parts: readonly (Count & Readonly<{ parts: readonly Count[] }>)[]; loose: Count; epics: readonly Count[]; apart: Count; landed: Readonly<Record<string, string>>; live: readonly Live[]; begun: readonly Readonly<{ id: string; title: string; at: string | null }>[]; named: "project" | "hamlet" | "folders"; file: boolean; tracker: string | null; days: number; at: number }>;
 export type InPart = Readonly<{ id: string; title: string; at: string | null; stands: Stands; task: string | null; priority: number | null; next: number | null; by: Placed["by"]; also: readonly string[]; epic: Readonly<{ id: string; title: string }> | null; status: string }>;
 /** One part from near: its open items, those from elsewhere that touch it, and what went live there in the last days. `next` is the area of the owner's that an item is up next in. */
 export type PartView = Readonly<{ at: string; open: readonly InPart[]; near: readonly InPart[]; done: readonly Readonly<{ id: string; title: string; task: string | null; closed: number }>[] }>;
@@ -166,13 +167,13 @@ export class AppMap {
   }
 
   /** The work in hand, what is being built first, with every part that it touches. */
-  private live({ of, places, at }: Sorted): Live[] {
-    const prefix = `${of.name}:`, rows = this.store.all(`select t.id, t.title, t.source, t.state, t.files, t.brief, c.state car, m.paths from tasks t left join cars c on c.task = t.id left join commits m on m.task = t.id where ${UNFINISHED} order by t.rowid`);
+  private live(sorted: Sorted): Live[] {
+    const { of, places, at } = sorted, prefix = `${of.name}:`, rows = this.store.all(`select t.id, t.title, t.source, t.state, t.files, t.brief, c.state car, m.paths from tasks t left join cars c on c.task = t.id left join commits m on m.task = t.id where ${UNFINISHED} order by t.rowid`);
     return rows.map((t): Live => {
       const item = of.name !== "" && t.source?.startsWith(prefix) ? t.source.slice(prefix.length) : null, placed = item === null ? undefined : at.get(item), changed: string[] = t.paths ? JSON.parse(t.paths) : [];
       const files = places.ofFiles(t.state === "done" && changed.length > 0 ? changed : [...touches(JSON.parse(t.files), t.brief), ...changed]), main = placed?.at ?? files[0] ?? places.of({ title: t.title, text: t.brief, said: places.read(t.brief) }).at, all = [...new Set([...(main === null ? [] : [main]), ...files])];
       // A whole part says less than a smaller one of it that is there as well.
-      return { task: t.id, title: places.bare(of.listed.get(item ?? "")?.title ?? t.title).replace(HEADED, ""), item, state: t.state === "done" ? t.car ?? "done" : t.state, stands: handOf(t.state, t.car) ?? "planned", at: main, touches: all.filter((a) => a === main || a.includes("/") || !all.some((b) => b.startsWith(`${a}/`))) };
+      return { task: t.id, title: places.bare(of.listed.get(item ?? "")?.title ?? t.title).replace(HEADED, ""), item, epic: item === null ? null : epicAbove(sorted, item), state: t.state === "done" ? t.car ?? "done" : t.state, stands: handOf(t.state, t.car) ?? "planned", at: main, touches: all.filter((a) => a === main || a.includes("/") || !all.some((b) => b.startsWith(`${a}/`))) };
     }).sort((a, b) => ORDER.indexOf(a.stands) - ORDER.indexOf(b.stands));
   }
 
@@ -213,19 +214,30 @@ export class AppMap {
     const counts = new Map([...places.all, ""].map((a) => [a, empty(a, a.split("/").at(-1)!)]));
     /** Counts it where it is, and in the part that this is in. */
     const add = (a: string | null, each: (c: Sum) => void): void => new Set(a === null ? [""] : [a, topOf(a)]).forEach((x) => counts.has(x) && each(counts.get(x)!));
-    for (const [id, s] of stands) add(at.get(id)?.at ?? null, (c) => c[s]++);
+    const epics = new Map<string | null, Sum>([[null, empty(EPIC, "In no epic")]]);
+    /** Counts it in the outermost epic that it is in. */
+    const inEpic = (id: string | null, each: (c: Sum) => void): void => { if (!epics.has(id)) epics.set(id, empty(`${EPIC}${id}`, places.bare(of.listed.get(id!)!.title))); each(epics.get(id)!); };
+    const both = (id: string, each: (c: Sum) => void): void => (add(at.get(id)?.at ?? null, each), inEpic(epicAbove(sorted, id), each));
+    for (const [id, s] of stands) both(id, (c) => c[s]++);
     const { areas, within, before, holds } = this.chosen(sorted), chosen = areas.map(() => ({ ready: 0, waits: 0, before: [0, 0] as [number, number], hand: 0, above: 0 }));
     for (const [id, s] of stands) {
       const n = within(id);
       if (n === null || s === "aside") continue;
       if (s !== "ready" && s !== "waits") { if (!before(id)) chosen[n].hand++; continue; }
-      chosen[n][s]++, before(id) && chosen[n].before[s === "ready" ? 0 : 1]++, add(at.get(id)?.at ?? null, (c) => upNext(c, n, s));
+      chosen[n][s]++, before(id) && chosen[n].before[s === "ready" ? 0 : 1]++, both(id, (c) => upNext(c, n, s));
       for (let m = n + 1; m < areas.length; m++) if (holds(m, id)) chosen[m].above++;
     }
     const next = areas.map(({ name, items, by }, n): Up => { const part = partOf(items[0]), one = of.listed.get(items[0]); return { name, items, by, part, gone: part !== null && !known.has(whole(part)), kind: part !== null ? "part" : items.length > 1 ? "several" : one?.epic || over.has(items[0]) ? "epic" : "item", ...chosen[n] }; });
-    for (const i of of.listed.values()) if (i.status === "closed" && i.live && !i.epic) add(at.get(i.id)?.at ?? null, (c) => (c.done++, i.closedAt !== null && now - i.closedAt < LATELY_MS && c.lately++));
+    for (const i of of.listed.values()) if (i.status === "closed" && i.live && !i.epic) both(i.id, (c) => (c.done++, i.closedAt !== null && now - i.closedAt < LATELY_MS && c.lately++));
     live.forEach((l, n) => new Set(l.touches.length === 0 ? [""] : l.touches.flatMap((a) => [a, topOf(a)])).forEach((a) => counts.get(a)?.live.push(n)));
-    return { next, parts: places.layout.parts.map((p) => ({ ...counts.get(p.name)!, parts: (p.parts ?? []).map((s) => counts.get(`${p.name}/${s.name}`)!) })), loose: { ...counts.get("")!, name: "Not sorted" }, live, begun: [...stands].filter(([, s]) => s === "begun").map(([id]) => of.listed.get(id)!).sort((a, b) => (b.touched ?? 0) - (a.touched ?? 0)).map((i) => ({ id: i.id, title: places.bare(i.title), at: at.get(i.id)?.at ?? null })), named: this.layout === null ? "folders" : this.layout === this.project ? "project" : "hamlet", file: this.project !== null, tracker: of.name || null, days: DAYS, at: now };
+    const landed: Record<string, string> = {};
+    for (const t of of.name === "" ? [] : this.store.all("select t.id, t.source from tasks t join cars c on c.task = t.id join events e on e.ref = t.id and e.type = 'car.live' where c.state = 'landed' and t.source like ? and e.at > ?", `${of.name}:%`, now - LATELY_MS)) {
+      const epic = epicAbove(sorted, t.source.slice(of.name.length + 1));
+      if (epic !== null) landed[t.id] = epic, inEpic(epic, () => {});
+    }
+    live.forEach((l, n) => inEpic(l.epic, (c) => c.live.push(n)));
+    const shown = new Set(Object.values(landed)), apart = epics.get(null)!;
+    return { epics: [...epics].filter(([id, c]) => id !== null && (shown.has(id) || c.live.length + c.going + c.stuck + c.built + c.begun + c.ready + c.waits + c.aside + c.lately > 0)).map(([, c]) => c), apart, landed, next, parts: places.layout.parts.map((p) => ({ ...counts.get(p.name)!, parts: (p.parts ?? []).map((s) => counts.get(`${p.name}/${s.name}`)!) })), loose: { ...counts.get("")!, name: "Not sorted" }, live, begun: [...stands].filter(([, s]) => s === "begun").map(([id]) => of.listed.get(id)!).sort((a, b) => (b.touched ?? 0) - (a.touched ?? 0)).map((i) => ({ id: i.id, title: places.bare(i.title), at: at.get(i.id)?.at ?? null })), named: this.layout === null ? "folders" : this.layout === this.project ? "project" : "hamlet", file: this.project !== null, tracker: of.name || null, days: DAYS, at: now };
   }
 
   /** The owner's areas in their order, the one that an open item counts in, which is the first that it is in or that waits for it, whether it is there only since it has to be done before, and whether an
@@ -268,7 +280,13 @@ export class AppMap {
 
   /** What an address of the board asks for: an epic, what has to be done before one of the owner's areas, or a part. */
   near(at: string): Promise<PartView | EpicView> {
-    return at.startsWith(BEFORE) ? this.before(at, at.slice(BEFORE.length)) : at.startsWith(EPIC) ? this.epic(at.slice(EPIC.length).split("+").map((id) => this.sources.idOf(id))) : this.part(at);
+    return at.startsWith(BEFORE) ? this.before(at, at.slice(BEFORE.length)) : at === EPIC ? this.apart() : at.startsWith(EPIC) ? this.epic(at.slice(EPIC.length).split("+").map((id) => this.sources.idOf(id))) : this.part(at);
+  }
+
+  /** What is in no epic. */
+  private async apart(): Promise<PartView> {
+    const sorted = await this.sorted(), live = this.live(sorted), shown = this.shown(sorted, live, false), none = (id: string): boolean => epicAbove(sorted, id) === null;
+    return { at: EPIC, open: sortedBy([...this.standing(sorted, live)].filter(([id]) => none(id)).map(([id, s]) => shown(id, s))), near: [], done: this.finished(sorted, [...sorted.of.listed.values()].filter((i) => none(i.id))) };
   }
 
   /** What an area waits for that is in none of its items or parts. An area that is there no more waits for nothing. */
@@ -464,3 +482,9 @@ const sortedBy = (all: InPart[]): InPart[] => all.sort((a, b) => RANK.indexOf(a.
 
 /** What an item is in. The list of all items may leave that out, and then it is known for the open ones only. */
 const parentOf = (of: Read, id: string): string | null => of.pieces.get(id)?.parent ?? of.listed.get(id)?.parent ?? null;
+/** The outermost epic that an item is in, or that it is itself, where what has something open in it counts as one. */
+const epicAbove = ({ of, over }: Sorted, id: string): string | null => {
+  let top: string | null = null;
+  for (let at: string | null = id, seen = new Set<string>(); at !== null && !seen.has(at); at = parentOf(of, at) ?? of.listed.get(at)?.under ?? null) seen.add(at), of.listed.has(at) && (of.listed.get(at)!.epic || over.has(at)) && (top = at);
+  return top;
+};

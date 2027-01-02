@@ -56,9 +56,9 @@ A card above the box leads you through your first change, in four steps. The wor
 
 ![The Today page: what needs you on the left, the chat in the middle, and what is going on at the right](images/today-building.png)
 
-- **Left:** what needs you, screens to look at, and what shipped.
+- **Left:** what needs you, one question open at a time, then work to preview and what shipped.
 - **Middle:** the chat. You write here, and Hamlet reports here.
-- **Right:** who is working, what is about to land, and how much of your plan is left.
+- **Right:** the queue, from what waits for you to what is landing, and how much of your plan is left. Press a stage to see what is in it. Goals, speed and the rest are under **More**.
 
 ## Watch it go
 
@@ -87,7 +87,7 @@ The practice project is in `~/Hamlet/practice`. Its "GitHub" is a folder beside 
 
 > Add a page to order a cake, opening hours on the front page, and a footer with links on both. Show me the plan first.
 
-"Show me the plan first" makes Hamlet stop before it builds. Open **Work**, then **Swarms**, to see the plan, and press **Start it** when you like it.
+"Show me the plan first" makes Hamlet stop before it builds. The plan then waits as a card on **Today**. Press **Read the plan** to see it, and **Start it** when you like it.
 
 ![A plan of two tasks, where the second waits for the first, with a Start it button](images/swarm-plan.png)
 

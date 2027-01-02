@@ -21,9 +21,10 @@ export function spare(engine: Engine): number {
 /** Those that are being told right now. */
 const telling = new WeakSet<Engine>();
 
-/** Looks once. What was told is kept, so a restart does not repeat it, and a task that starts begins the count again. While the
+/** Looks once. `tell` gives false when code can see that there is nothing to start: then no model is woken to find that out, which once cost
+    93,000 tokens, and it is looked at again after FIRST_MS. What was told is kept, so a restart does not repeat it, and a task that starts begins the count again. While the
     tracked work waits for the owner to choose, nothing is told: there is nothing to start, and each telling uses the plan. */
-export function fill(engine: Engine, tell: (text: string) => void | Promise<void>, waitsForChoice = false): void {
+export function fill(engine: Engine, tell: (text: string) => void | Promise<void | false>, waitsForChoice = false): void {
   if (telling.has(engine)) return;
   const { store } = engine, now = store.now(), free = spare(engine), kept = store.setting("spare.told");
   // A full machine starts nothing, and a chat still going may be planning the very work this would ask for.
@@ -42,5 +43,5 @@ export function fill(engine: Engine, tell: (text: string) => void | Promise<void
   });
   if (!(said instanceof Promise)) return keep();
   telling.add(engine);
-  void said.then(keep).catch((error) => console.error("free places:", error)).finally(() => telling.delete(engine));
+  void said.then((was) => (was === false ? store.tx(() => store.set("spare.told", JSON.stringify({ ...told, next: now + FIRST_MS }))) : keep())).catch((error) => console.error("free places:", error)).finally(() => telling.delete(engine));
 }

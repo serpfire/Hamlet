@@ -369,16 +369,39 @@ export class Engine {
 
   // ---- Scheduling. Always inside a transaction. ----
 
-  /** The place of each planned task's area in the owner's order, 0 for the first. Empty while no areas are set. */
+  /** The place of each planned task's area in the owner's order, 0 for the first. While no areas are set, only what was let go ahead has one. */
   private places(): ReadonlyMap<string, number> {
     const { store } = this, areas = JSON.parse(store.setting("areas") ?? "[]");
-    if (areas.length === 0) return new Map();
+    if (areas.length === 0) return focusFirst(store) ? new Map(this.ready().filter((t) => store.setting(aheadKey(t.id)) !== null).map((t) => [t.id as string, -1])) : new Map();
     const needs = Map.groupBy(store.all("select task, needs from deps"), (d) => d.task as string);
     const tasks = store.all("select t.id, t.swarm, t.source, t.attempt from tasks t join swarms s on s.id = t.swarm where s.state = 'running' and t.state != 'dropped'");
     return placesOf(areas, JSON.parse(store.setting("areas.inside") ?? "null") ?? NOTHING, tasks.map((t) => ({ id: t.id, swarm: t.swarm, source: t.source, begun: t.attempt > 0, needs: (needs.get(t.id) ?? []).map((d) => d.needs as string), ahead: store.setting(aheadKey(t.id)) !== null })), focusFirst(store));
   }
 
-  /** Starts every ready task there is room for: by the owner's areas, with work in none after them, then quick repairs, then what unlocks the most, then the longest chain, then swarm and key, so the order never varies. */
+  /** The tasks that only wait for a free agent. */
+  private ready(): Row[] {
+    return this.store.all(`select t.* from tasks t join swarms s on s.id = t.swarm where t.state = 'open' and s.state = 'running'
+      and not exists (select 1 from deps d join tasks n on n.id = d.needs where d.task = t.id and n.state != 'done')`);
+  }
+
+  /** Ready tasks in the order they start: by the owner's areas, with work in none after them, then quick repairs, then what unlocks the most, then the longest chain, then swarm and key, so the order never varies. */
+  private inOrder(ready: readonly Row[]): Row[] {
+    const plans = new Map([...new Set(ready.map((t) => t.swarm as string))].map((s) => [s, this.planOf(s)]));
+    const behind = new Map([...plans].map(([s, plan]) => [s, unlocks(plan)])), chains = new Map([...plans].map(([s, plan]) => [s, chainLengths(plan)]));
+    const more = (a: Row, b: Row, by: ReadonlyMap<string, ReadonlyMap<string, number>>): number => (by.get(b.swarm)?.get(b.key) ?? 0) - (by.get(a.swarm)?.get(a.key) ?? 0);
+    const places = ready.length > 1 ? this.places() : new Map<string, number>(), place = (t: Row): number => places.get(t.id) ?? 0;
+    const byPlace = (a: Row, b: Row): number => place(a) - place(b), byQuick = (a: Row, b: Row): number => Number(b.kind === "quick") - Number(a.kind === "quick");
+    const [one, two] = focusFirst(this.store) ? [byPlace, byQuick] : [byQuick, byPlace];
+    return [...ready].sort((a, b) => one(a, b) || two(a, b) || more(a, b, behind) || more(a, b, chains) || (a.id < b.id ? -1 : 1));
+  }
+
+  /** What starts next, in order, for the first screen: under a focus its own swarm first. `early` is one that was let go before the rest. */
+  get upNext(): readonly Readonly<{ task: string; early: boolean }>[] {
+    const order = this.inOrder(this.ready()), now = (t: Row): boolean => this.focus === null || inFocus(t.id, this.focus);
+    return [...order.filter(now), ...order.filter((t) => !now(t))].map((t) => ({ task: t.id as string, early: this.store.setting(aheadKey(t.id)) !== null }));
+  }
+
+  /** Starts every ready task there is room for, in that order. */
   schedule(): void {
     const { store, rules, focus } = this;
     // Every new try begins here, a retry and a helper's too, so this alone holds all new work back.
@@ -386,16 +409,9 @@ export class Engine {
     const busy = store.all("select provider, count(*) n from attempts where state in ('running','checking') group by provider");
     const used = new Map<string, number>(busy.map((b) => [b.provider, b.n]));
     let free = rules.slots - busy.reduce((sum, b) => sum + b.n, 0);
-    const ready = store.all(`select t.* from tasks t join swarms s on s.id = t.swarm where t.state = 'open' and s.state = 'running'
-      and not exists (select 1 from deps d join tasks n on n.id = d.needs where d.task = t.id and n.state != 'done')`);
+    const ready = this.ready();
     ready.filter((t) => !store.one("select 1 from events where type = 'task.ready' and ref = ? and seq > coalesce((select max(seq) from events where type = 'task.started' and ref = ?), 0)", t.id, t.id)).forEach((t) => store.event("task.ready", t.id));
-    const plans = new Map([...new Set(ready.map((t) => t.swarm as string))].map((s) => [s, this.planOf(s)]));
-    const behind = new Map([...plans].map(([s, plan]) => [s, unlocks(plan)])), chains = new Map([...plans].map(([s, plan]) => [s, chainLengths(plan)]));
-    const more = (a: Row, b: Row, by: ReadonlyMap<string, ReadonlyMap<string, number>>): number => (by.get(b.swarm)?.get(b.key) ?? 0) - (by.get(a.swarm)?.get(a.key) ?? 0);
-    const places = ready.length > 1 && free > 0 && !crowded ? this.places() : new Map<string, number>(), place = (t: Row): number => places.get(t.id) ?? 0;
-    const byPlace = (a: Row, b: Row): number => place(a) - place(b), byQuick = (a: Row, b: Row): number => Number(b.kind === "quick") - Number(a.kind === "quick");
-    const [one, two] = focusFirst(store) ? [byPlace, byQuick] : [byQuick, byPlace];
-    const order = [...ready].sort((a, b) => one(a, b) || two(a, b) || more(a, b, behind) || more(a, b, chains) || (a.id < b.id ? -1 : 1));
+    const order = free > 0 && !crowded ? this.inOrder(ready) : [];
     const out = this.resting();
     for (const task of order) {
       if (free <= 0 || crowded) return;

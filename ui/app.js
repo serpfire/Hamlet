@@ -181,9 +181,9 @@ const App = {
     watch(needs, (n) => (document.title = n ? `(${n}) Hamlet` : "Hamlet"));
     return { side, state, online, note, links, board, finding, wrong, route, needs, screens: computed(() => SCREENS.filter(([n]) => n !== "guide" || state.value?.guide)), home: computed(() => PARTS.some(([n]) => n === route.name) || (route.name === "guide" && !state.value?.guide)), screen: computed(() => SCREENS.find(([n]) => n === route.name)?.[2]) };
   },
-  template: `<div class="frame" :class="{ home, guided: state?.guide }"><header class="top"><a href="#today" class="mark"><img src="/hamlet.svg" alt="" />Hamlet</a><span class="mute">{{ state?.project }}</span>
+  template: `<div class="frame" :class="{ home, guided: state?.guide }"><header class="top"><div class="side"><a href="#today" class="mark"><img src="/hamlet.svg" alt="" />Hamlet</a><span class="mute">{{ state?.project }}</span></div>
       <nav aria-label="Screens"><a v-for="[n, w] in screens" :key="n" :href="'#' + n" :aria-current="(n === 'today' ? home : route.name === n) ? 'page' : null">{{ w }}<span v-if="n === 'today' && needs" class="count" :class="{ long: needs > 9 }">{{ needs }}</span></a></nav>
-      <button class="search" aria-keyshortcuts="/ Meta+K Control+K" @click="finding = true"><span>Search</span><kbd>/</kbd></button><span class="live" :class="{ off: !online }" role="status">{{ online ? "Live" : "Not connected. Showing the last thing it said." }}</span></header>
+      <div class="side"><button class="search" aria-keyshortcuts="/ Meta+K Control+K" @click="finding = true"><span>Search</span><kbd>/</kbd></button><span class="live" :class="{ off: !online }" role="status">{{ online ? "Live" : "Not connected. Showing the last thing it said." }}</span></div></header>
     <main v-if="!state"><p class="empty">{{ wrong || "Loading…" }}</p></main><Home v-else-if="home" /><main v-else><component :is="screen" /></main></div>
     <Selection /><Find v-if="finding && state" @close="finding = false" /><Popup v-if="links.length && state" :links="links" :side="side" /><Board v-if="board" :ask="board" /><p v-if="note" :key="note.text" class="toast" :class="{ bad: note.bad }" role="status" popover="manual" v-over>{{ note.text }}<button v-if="note.undo && (!links.length || side)" type="button" @click="$event.detail > 1 || note.undo()">Undo</button></p>`,
 };

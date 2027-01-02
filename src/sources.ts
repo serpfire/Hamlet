@@ -26,7 +26,7 @@ export type Page = Readonly<{ items: Item[]; total: number; lacks: string | null
 /** What became of one of several items: whether it was done, and in words what happened. */
 export type Settled = Readonly<{ number: string; ok: boolean; said: string }>;
 /** One item of the whole list, open or closed, with all its words. `live` is whether it was closed because its work went live, and `touched` when anything of it last changed. */
-export type Listed = Readonly<{ id: string; title: string; text: string; status: string; parent: string | null; closedAt: number | null; live: boolean; epic?: boolean; labels?: readonly string[]; touched?: number | null }>;
+export type Listed = Readonly<{ id: string; title: string; text: string; status: string; parent: string | null; closedAt: number | null; live: boolean; epic?: boolean; labels?: readonly string[]; touched?: number | null; /** What a closed one was in, where the list does not say it as its parent. */ under?: string | null }>;
 /** One item taken into another (combine.ts): what the one that stays is told, in one comment or several, what the one that goes is told, and which item is to wait on which from now on. */
 export type Merge = Readonly<{ words: readonly string[]; note: string; links: readonly (readonly [waits: string, on: string])[]; priority?: number }>;
 export type NewItem = Readonly<{ kind: string; title: string; body: string; label: string }>;
@@ -147,6 +147,8 @@ export function beads(cwd: string, exec: Exec = cli): Source {
     await Promise.all(Array.from({ length: SIDE_BY_SIDE }, async () => { for (const [i, some] of calls) got[i] = await eachIn(await exec("br", ["show", ...some, "--json"], cwd), (b) => b); }));
     return got.flat();
   };
+  /** What each epic holds, as br said it last. */
+  const held = new Map<string, { touched: number | null; ids: string[] }>();
   return {
     name: "bead",
     trailer: "Bead",
@@ -223,7 +225,12 @@ export function beads(cwd: string, exec: Exec = cli): Source {
       const all = await eachIn(await exec("br", ["list", "--all", "--limit", "0", "--json"], cwd), (b): Listed | null => (!["open", "in_progress", "closed", "tombstone"].includes(b.status) && b.parent === undefined && late.push(b.id), b.status === "tombstone" ? null : { id: b.id, title: b.title, text: said(b), status: b.status, parent: b.parent ?? null, closedAt: b.closed_at ? Date.parse(b.closed_at) : null, live: b.status === "closed" && LIVE.test(b.close_reason ?? ""), epic: b.issue_type === "epic", labels: b.labels ?? [], touched: b.updated_at ? Date.parse(b.updated_at) : null }));
       // The list says of none what it is a part of. The open ones are shown anyway (pieces), and of those put off it is asked here. Without it, parts of one epic are only held for more alike than they are.
       const over = new Map((await full(late).catch(() => [])).map((b) => [b.id, b.parent ?? null]));
-      return all.filter((b) => b !== null).map((b) => (over.has(b.id) ? { ...b, parent: over.get(b.id) } : b));
+      const listed = all.filter((b) => b !== null).map((b) => (over.has(b.id) ? { ...b, parent: over.get(b.id)! } : b)), epics = listed.filter((b) => b.epic);
+      // Of the closed ones it is told by the epics that hold them. What is in a closed epic is asked for once, and again when something of it changed. When br does not answer, what it said the last time counts.
+      const ask = epics.filter((b) => b.status !== "closed" || held.get(b.id)?.touched !== b.touched);
+      for (const b of await full(ask.map((e) => e.id)).catch(() => [])) held.set(b.id, { touched: b.updated_at ? Date.parse(b.updated_at) : null, ids: (b.dependents ?? []).filter((d: any) => d.dependency_type === "parent-child").map((d: any) => d.id) });
+      const under = new Map(epics.flatMap((e) => (held.get(e.id)?.ids ?? []).map((id) => [id, e.id] as const)));
+      return listed.map((b) => (b.status === "closed" && b.parent === null && under.has(b.id) ? { ...b, under: under.get(b.id) } : b));
     },
     // The words go first, so that whatever stops it half way loses none of them. All of it can be asked for again: a link that is there is passed over by br, and the words are written once.
     combine: async (keep, gone, { words, note, links, priority }) => {

@@ -136,9 +136,46 @@ const Connections = {
       <p><a :href="ALL" target="_blank" rel="noopener" v-on="out">See all of Claude's connectors</a></p></template></section>`,
 };
 
+/** The links that stay at the top, one for each part of the page that is there. The one being read is marked. */
+const Parts = {
+  props: ["parts"],
+  setup(props) {
+    const hub = inject("hub"), nav = ref(null), now = ref(props.parts[0][0]), at = (id) => document.getElementById(`settings-${id}`);
+    // The last parts can be too short to reach the top, so at the end of the page the one that was asked for is marked, and else the last.
+    let wanted = "";
+    const mark = () => {
+      const line = nav.value.getBoundingClientRect().bottom + 30, ids = props.parts.map(([id]) => id), page = document.documentElement;
+      const end = scrollY > 0 && scrollY + innerHeight >= page.scrollHeight - 2;
+      if (!end) wanted = "";
+      now.value = end ? (ids.includes(wanted) ? wanted : ids.at(-1)) : (ids.findLast((id) => at(id).getBoundingClientRect().top <= line) ?? ids[0]);
+    };
+    const go = (id) => {
+      const part = at(id);
+      if (!part) return;
+      if (part.localName === "details") part.open = true;
+      part.scrollIntoView({ block: "start" });
+      // The keyboard goes on from there, and not from the links.
+      part.tabIndex = -1, part.focus({ preventScroll: true });
+      wanted = id, mark();
+    };
+    // An address may name a part, such as the logins. It is gone to once the page is drawn, and again when another link is followed.
+    watch(() => hub.route.part, (part) => part && go(part), { flush: "post" });
+    // On a phone the row is wider than the page, so the marked one is brought into view. Only the row moves.
+    watch(now, () => { const row = nav.value, link = row.querySelector("[aria-current]"); row.scrollLeft = link.offsetLeft - row.offsetLeft - (row.clientWidth - link.offsetWidth) / 2; }, { flush: "post" });
+    // What is folded out or comes in later moves the parts without a scroll.
+    const grown = new ResizeObserver(mark);
+    onMounted(() => (addEventListener("scroll", mark, { passive: true }), grown.observe(document.body), hub.route.part && nextTick(() => go(hub.route.part))));
+    onUnmounted(() => (removeEventListener("scroll", mark), grown.disconnect()));
+    // The link of the address that the page has already changes no address, so it is followed by hand.
+    const again = (to) => location.hash === to && hub.go(to);
+    return { nav, now, again };
+  },
+  template: `<nav ref="nav" class="jumps" aria-label="Parts of Settings"><a v-for="[id, name] in parts" :key="id" :href="'#settings/' + id" :aria-current="now === id ? 'true' : null" @click="again('#settings/' + id)">{{ name }}</a></nav>`,
+};
+
 const WHO = { owner: "you", orchestrator: "Hamlet" }, FEW = 3;
 export const Settings = {
-  components: { Act, Agents, Connections, OnOff, Plans, Theme },
+  components: { Act, Agents, Connections, OnOff, Parts, Plans, Theme },
   setup() {
     const hub = inject("hub"), s = hub.state, x = shallowRef(null), all = ref(false);
     let asked = 0, shown = 0;
@@ -146,22 +183,21 @@ export const Settings = {
     const read = async () => { const n = (asked += 1), got = await hub.read("/api/settings"); if (got && n > shown) [shown, x.value] = [n, got]; };
     provide("again", read);
     watch(s, read, { immediate: true });
-    // A link may name a part, such as the logins. It is gone to once the page is drawn, and again when another link is followed.
-    watch([() => hub.route.part, () => x.value !== null], ([part, drawn]) => { if (part && drawn) nextTick(() => document.getElementById(`settings-${part}`)?.scrollIntoView({ block: "start" })); }, { immediate: true });
-    return { s, x, all, clock, WHO, FEW, power: (p) => (state) => ({ power: p, state }), named: (w) => (state) => ({ [w.argument]: state }) };
+    const parts = computed(() => [["new-work", "New work"], x.value.powers && ["powers", "Permissions"], ["logins", "Logins"], x.value.connections && ["connections", "Connections"], ["theme", "Theme"], ["changes", "Last changes"], ["more", "More"]].filter(Boolean));
+    return { s, x, all, parts, clock, WHO, FEW, power: (p) => (state) => ({ power: p, state }), named: (w) => (state) => ({ [w.argument]: state }) };
   },
-  template: `<div class="settings"><h1>Settings</h1>
-    <section class="card" :class="{ ask: s.workPaused }"><div class="head"><h2>{{ s.workPaused ? "All new work is paused" : "New work starts by itself" }}</h2>
+  template: `<div class="settings"><h1>Settings</h1><Parts v-if="x" :parts="parts" />
+    <section id="settings-new-work" class="card" :class="{ ask: s.workPaused }"><div class="head"><h2>{{ s.workPaused ? "All new work is paused" : "New work starts by itself" }}</h2>
       <Act v-if="s.workPaused" key="on" label="Start new work again" tool="set_setting" :args="{ setting: 'new-work', value: 'on' }" main /><Act v-else key="off" label="Pause all new work" tool="set_setting" :args="{ setting: 'new-work', value: 'off' }" /></div>
       <p class="mute">{{ s.workPaused ? "Nothing new starts." : "While paused, nothing new starts." }} Agents at work finish. Reviews, checks, landing and the chat go on.</p></section>
     <p v-if="!x" class="empty">Loading…</p><template v-else>
     <div v-for="i in x.ignored" :key="i.key" class="row"><p class="warn">{{ i.label }}: the stored value “{{ i.value }}” is not used, since {{ i.why }}. The usual one holds: {{ i.usual }}.</p><Act label="Clear it" tool="set_setting" :args="{ setting: i.key }" /></div>
-    <section v-if="x.powers"><h2>What Hamlet may do by itself</h2><ul class="set"><OnOff v-for="p in x.powers" :key="p.power" :label="p.label" :on="p.on" tool="switch_power" :args="power(p.power)" /></ul></section>
+    <section v-if="x.powers" id="settings-powers"><h2>What Hamlet may do by itself</h2><ul class="set"><OnOff v-for="p in x.powers" :key="p.power" :label="p.label" :on="p.on" tool="switch_power" :args="power(p.power)" /></ul></section>
     <section id="settings-logins"><div class="head"><h2>Logins</h2><Act label="Read the levels again" tool="refresh_plans" :args="{}" /></div><p class="mute">Hamlet uses the sign-in each command already has on this machine. Stop ends what that provider is doing now.</p><Plans /></section>
     <Connections v-if="x.connections" :c="x.connections" />
     <Theme />
-    <section><h2>Last changes</h2><p v-if="!x.history.length" class="mute">None yet. Logins are not listed here.</p>
+    <section id="settings-changes"><h2>Last changes</h2><p v-if="!x.history.length" class="mute">None yet. Logins are not listed here.</p>
       <ul v-else class="set"><li v-for="h in (all ? x.history : x.history.slice(0, FEW))" :key="h.seq" class="setting"><div><h3>{{ h.label }}: {{ h.was }} to {{ h.now }}</h3><p class="mute">{{ clock(h.at) }}{{ WHO[h.by] ? ", by " + WHO[h.by] : "" }}</p></div><Act v-if="h.undo" label="Undo" :aria-label="'Undo: ' + h.label" :tool="h.power ? 'switch_power' : 'undo_setting'" :args="h.power ? { power: h.power, state: h.was } : { change: h.seq }" /></li></ul>
       <div v-if="x.history.length > FEW" class="row"><button class="link" :aria-expanded="all" @click="all = !all">{{ all ? "Show fewer" : "Show all " + x.history.length }}</button></div></section>
-    <details><summary>More</summary><ul class="set"><Agents :x="x.agents" /><OnOff v-for="w in x.switches" :key="w.id" :label="w.label" :about="w.about" :on="w.on" :tool="w.tool" :args="named(w)" /></ul></details></template></div>`,
+    <details id="settings-more"><summary>More</summary><ul class="set"><Agents :x="x.agents" /><OnOff v-for="w in x.switches" :key="w.id" :label="w.label" :about="w.about" :on="w.on" :tool="w.tool" :args="named(w)" /></ul></details></template></div>`,
 };

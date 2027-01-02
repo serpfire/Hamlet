@@ -1,7 +1,7 @@
 // Which part of the app a piece of work is about. The parts are those the owner knows from the screen, each with its own smaller
 // parts, named by the pages they are on, by how the paths of their files begin, and by the words they go by. The list is a
-// project's own, and nothing here knows any one app: a project has it in a file beside its harness.json or lets Hamlet write it
-// (app-map.ts), and until then its folders stand for its parts. No model is asked where an item belongs. What it says of
+// project's own, and nothing here knows any one app: a project has it in a file beside its harness.json or lets Hamlet write
+// it (app-map.ts), and until then its folders stand for its parts. No model is asked where an item belongs. What it says of
 // itself goes before what is only likely, and one that says nothing stays unsorted and is shown as that.
 import { readFileSync } from "node:fs";
 import { byName, filesIn, onMain } from "./alike.ts";

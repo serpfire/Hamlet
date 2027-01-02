@@ -1,6 +1,8 @@
 // Writing and reading messages: one composer for every place the owner writes, one way to draw what was written, and the
 // popup that a selection opens.
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "/vue.js";
+import { Words } from "/editor.js";
+import { sendKey } from "/keys.js";
 import { Go, Rich } from "/links.js";
 import { beside, GRIP, movable, stays } from "/place.js";
 
@@ -52,15 +54,21 @@ export const Working = {
         <p v-if="s.answering.steps.length" class="mute"><Go :to="{ kind: 'session', id: 'orchestrator' }">See everything it did</Go></p></div><p v-else-if="s.answering" class="working" role="status">Your message is next. Something else is being finished first…</p><p v-else-if="s.thinking" class="working" role="status">Working on it…</p>`,
 };
 
-/** A box to write in that takes files by button, paste or drop. Enter sends when `enter` is set. */
+/** The first box that is clicked into on a device after that says, above it, what sends now. It stays until it is read or a
+   message is sent, and never comes back. */
+const TOLD = "hamlet.send-key";
+
+/** A box to write in that takes files by button, paste or drop. Command or Ctrl with Return sends, as its button does. */
 export const Composer = {
-  props: { modelValue: String, label: String, hint: String, send: { type: String, default: "Send" }, busy: Boolean, enter: Boolean, focus: Boolean,
+  components: { Words },
+  props: { modelValue: String, label: String, hint: String, send: { type: String, default: "Send" }, busy: Boolean, focus: Boolean,
     /** Files it starts with, and a second way to send what was written. */
     files: Array, also: String },
   emits: ["update:modelValue", "send", "also"],
   setup(props, { emit }) {
     const hub = inject("hub"), box = ref(null), pick = ref(null), loading = ref(0), over = ref(false);
-    const kept = ref([]);
+    const kept = ref([]), news = ref(false), key = sendKey();
+    const tell = () => { if (localStorage.getItem(TOLD) === null) (localStorage.setItem(TOLD, "1"), (news.value = true)); };
     const full = () => [props.modelValue?.trim(), ...kept.value.map((f) => f.mark)].filter(Boolean).join("\n");
     const empty = computed(() => !props.modelValue?.trim() && kept.value.length === 0);
     const add = async (list) => {
@@ -71,19 +79,17 @@ export const Composer = {
         if (mark) kept.value = [...kept.value, { mark, name: file.name, url: PICTURE.test(file.name) ? `/api/file?id=${MARK.exec(mark)[1]}` : null }];
       }
     };
-    const paste = (e) => { if (e.clipboardData.files.length) (e.preventDefault(), add([...e.clipboardData.files])); };
     const drop = (e) => ((over.value = false), add([...e.dataTransfer.files]));
     // The caller clears its text when the send worked, and so are the files.
-    const go = (way = "send") => { if (!empty.value && !props.busy && loading.value === 0) emit(way, full(), () => ((kept.value = []), emit("update:modelValue", ""))); };
+    const go = (way = "send") => { if (!empty.value && !props.busy && loading.value === 0) emit(way, full(), () => ((kept.value = []), (news.value = false), emit("update:modelValue", ""))); };
     const draw = async () => { const file = await hub.draw({ send: "Attach" }); if (file) add([file]); };
-    // The box grows with its words. A browser without the style for it is helped here.
-    const grow = () => { if (box.value && !CSS.supports("field-sizing", "content")) (box.value.style.height = "auto", box.value.style.height = `${box.value.scrollHeight + 2}px`); };
-    watch(() => props.modelValue, grow, { flush: "post" });
-    onMounted(() => (grow(), props.focus && box.value.focus(), props.files && add(props.files)));
-    return { box, pick, loading, over, kept, empty, add, paste, drop, go, draw, KINDS };
+    const focus = () => box.value.focus();
+    onMounted(() => (props.focus && focus(), props.files && add(props.files)));
+    return { box, pick, loading, over, kept, empty, news, key, tell, focus, add, drop, go, draw, KINDS };
   },
   template: `<form class="composer" :class="{ over }" @submit.prevent="go()" @dragover.prevent="over = true" @dragleave.self="over = false" @drop.prevent="drop">
-      <textarea ref="box" :value="modelValue" :aria-label="label" :placeholder="hint" @input="$emit('update:modelValue', $event.target.value)" @paste="paste" @keydown.enter.exact="enter && ($event.preventDefault(), go())"></textarea>
+      <div v-if="news" class="news" role="alert"><p><template v-if="key"><strong>{{ key }}</strong> now sends your message, and so does the button.</template><template v-else>The button sends your message.</template> {{ key === "Ctrl+Enter" ? "Enter" : "Return" }} alone starts a new line.</p><button type="button" @click="news = false; box.focus()">Got it</button></div>
+      <Words ref="box" :text="modelValue" :label="label" :hint="hint" @words="$emit('update:modelValue', $event)" @focus="tell" @files="add" @send="go()" />
       <ul v-if="kept.length" class="row"><li v-for="(f, i) in kept" :key="f.mark" class="chip"><img v-if="f.url" :src="f.url" :alt="f.name" /><span v-else>{{ f.name }}</span><button type="button" class="link" :aria-label="'Remove ' + f.name" @click="kept = kept.filter((_, n) => n !== i)">Remove</button></li></ul>
       <div class="row"><button class="main" :disabled="empty || busy || loading > 0">{{ send }}</button><button v-if="also" type="button" :disabled="empty || busy || loading > 0" @click="go('also')">{{ also }}</button><button type="button" @click="pick.click()">Attach</button><button type="button" @click="draw">Draw</button><slot /><span v-if="loading" class="mute" role="status">Adding the file…</span></div>
       <input ref="pick" type="file" multiple :accept="KINDS" hidden @change="add([...$event.target.files]); $event.target.value = ''" /></form>`,
@@ -131,7 +137,7 @@ export const Selection = {
       if (!pop.value.matches(":popover-open")) pop.value.showPopover();
       // Only now has it a size, which goes by the words it quotes.
       put(beside(pop.value, r));
-      pop.value.querySelector("textarea")?.focus({ preventScroll: true });
+      pop.value.querySelector(".words")?.focus({ preventScroll: true });
     };
     // Letting go over a link after selecting its words is not a click on it.
     const click = (e) => { if (chosenWords() !== "" && e.detail > 0 && e.target.closest?.("a") && getSelection().containsNode(e.target, true)) (e.preventDefault(), e.stopPropagation()); };
@@ -157,5 +163,5 @@ export const Selection = {
     return { at, quote, to, text, copied, pop, home, hub, send, rate, shut };
   },
   template: `<Teleport :to="home"><div ref="pop" popover="manual" class="pop" :style="at" role="dialog" aria-label="Reply to the selected text">
-      <template v-if="at"><div class="head"><button type="button" class="move" aria-label="Move this popup. Use the arrow keys" title="Drag to move">${GRIP}</button><span class="mute" role="status">{{ copied }}</span><div class="row"><button type="button" class="thumb" aria-label="Thumbs up" title="Good, or yes to a question" @click="rate('up')">👍</button><button type="button" class="thumb" aria-label="Thumbs down" title="Not good: Hamlet is told at once" @click="rate('down')">👎</button></div></div><blockquote class="said">{{ quote }}</blockquote><Composer v-model="text" :label="to === 'chat' ? 'Your reply' : 'Your reply to ' + hub.title(to)" enter @send="send"><button type="button" @click="shut">Cancel</button></Composer></template></div></Teleport>`,
+      <template v-if="at"><div class="head"><button type="button" class="move" aria-label="Move this popup. Use the arrow keys" title="Drag to move">${GRIP}</button><span class="mute" role="status">{{ copied }}</span><div class="row"><button type="button" class="thumb" aria-label="Thumbs up" title="Good, or yes to a question" @click="rate('up')">👍</button><button type="button" class="thumb" aria-label="Thumbs down" title="Not good: Hamlet is told at once" @click="rate('down')">👎</button></div></div><blockquote class="said">{{ quote }}</blockquote><Composer v-model="text" :label="to === 'chat' ? 'Your reply' : 'Your reply to ' + hub.title(to)" @send="send"><button type="button" @click="shut">Cancel</button></Composer></template></div></Teleport>`,
 };

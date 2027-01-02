@@ -22,7 +22,7 @@ test("the start page says that agents cannot use GitHub, and why, only while it 
     const service = await start(settings, { workers: { claude }, signIn }), page = await browser.newPage();
     try {
       await page.goto(service.url);
-      await page.getByText("Working now").first().waitFor();
+      await page.getByRole("heading", { name: "Queue" }).first().waitFor();
       return await page.locator("body").innerText();
     } finally {
       await page.close();

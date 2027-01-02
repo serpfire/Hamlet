@@ -2,6 +2,29 @@
 
 Every update of Hamlet, the newest first. To get the newest, open **Update Hamlet** in [When something is wrong](docs/7-problems.md).
 
+## 0.9 · January 1, 2027
+
+**New**
+
+- **[Today is a command center](docs/1-first-change.md).** You can run nearly everything from this one page, with far less to read at once.
+  - **Decide, on the left.** One question is open at a time. Answer it and the next one opens, or press another to go there first. What you wrote in a folded one is kept. A plan you asked to see first waits here too, as a card where you read it, start it or dismiss it. Under the questions are the work to preview and what shipped.
+  - **Talk, in the middle.** Three buttons above the message box begin a talk for you. **Scope new work** asks for a plan first, and nothing starts before your yes. **Research** looks into something, or says what should come next, and starts nothing. **Move the queue** asks what slows the work down, and changes nothing.
+  - **See, on the right.** The queue has five stages: what waits for you, up next, being built, being tested and landing. Press a stage to see what is in it. Up next shows the order the work really starts in, and you can move any of it to the front. Your plans stand open under the queue, and goals, speed and the rest are under **More**.
+- **[The board by epic](docs/2-everyday-use.md#the-board).** If some of your issues have sub-issues, choose **Epic** at **Group by**, at the top right of the board. Each card says how much of its epic is live, and holds the smaller epics and issues in it. A closed card says when a change in it needs you or has stopped. Hamlet remembers your choice on each device.
+- **A real editor in every message box.** Lists, bold, code and quotes show as you write them, and the buttons above your words make them. Hamlet and its agents get what you wrote as plain text or Markdown.
+
+**Changed**
+
+- **Return alone now starts a new line.** [**Command+Return**, or **Ctrl+Enter**, sends](docs/2-everyday-use.md), and so does the button. Before, Return sent in the chat and in some other boxes. The first box you click into says so, once.
+- The reply that opens when you select words, and the comment box on a preview, are wider and have more room to write in.
+- **Settings** has links to its parts that stay at the top while you scroll. Each one is an address you can keep or send.
+- The menu stands in the middle of the top row on a wide window.
+- Work that you put first also goes first when you have not sorted your app into areas.
+
+**Fixed**
+
+- Hamlet no longer wakes its orchestrator when there is nothing to start. It did so after five idle minutes and about nine times over a day, also in a project with no issues to work from, and each time used tokens to find nothing. Now it looks in code first, which uses none.
+
 ## 0.8 · January 1, 2027
 
 **New**

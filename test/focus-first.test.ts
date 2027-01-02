@@ -85,6 +85,23 @@ test("a planned task can be put first and back, and one that has begun has no pl
   await assert.rejects(r.call("go_ahead", { task: "other/y", why: FAULT }), /is done/);
 });
 
+test("the page is told the order work starts in, and what was moved up front starts first, with and without areas", async () => {
+  const r = rig(), next = () => r.engine.upNext.map((n) => n.task + (n.early ? " early" : ""));
+  r.engine.createSwarm("move", "g", [plan("a", "bead:bd-m1")]);
+  r.engine.createSwarm("other", "g", [plan("x", "bead:bd-o1"), plan("y", "bead:bd-o2"), plan("z", undefined, { deps: ["y"] })]);
+  assert.deepEqual(next(), ["move/a", "other/y", "other/x"]);
+  await r.call("go_ahead", { task: "other/x", why: ASKED }, "owner");
+  assert.deepEqual(next(), ["other/x early", "move/a", "other/y"]);
+  r.store.set("areas", null);
+  assert.deepEqual(next(), ["other/x early", "other/y", "move/a"]);
+  await r.call("go_ahead", { task: "other/x", why: "none" }, "owner");
+  await r.call("go_ahead", { task: "move/a", why: ASKED }, "owner");
+  r.store.set("focus", "other");
+  assert.deepEqual(next(), ["other/y", "other/x", "move/a early"]);
+  r.store.set("focus", null);
+  assert.deepEqual(await r.run(), ["move/a", "other/y", "other/x", "other/z"]);
+});
+
 test("an item the tracker was not asked about yet stands after the areas and before what is known to be in none", () => {
   const t = (id: string, source: string | null) => ({ id, swarm: id, source, begun: false, needs: [] });
   const inside = { asked: ["bead:1", "bead:2"], areas: { m: ["bead:1"] } };

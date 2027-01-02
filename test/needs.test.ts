@@ -102,3 +102,24 @@ test("a change held back for a reason is never advised to land, and it is the ow
   store.run("insert into wakes (task, at, why) values ('s/lead', ?, 'after the deploy')", now + HOUR);
   assert.ok(!ids().includes("lead"));
 });
+
+test("a plan that was made to be read first is a card until it is started or dismissed, and a swarm that was paused is none", () => {
+  const store = new Store(":memory:", () => 1), engine = new Engine(store, RULES), queue = new Queue(engine, { project } as unknown as Repo, {} as Checks);
+  const tools = makeTools(engine, queue, project, {} as Plans, {} as Learning), plans = () => needs(engine, queue).filter((c) => c.id.startsWith("plan:"));
+  const make = (id: string, goal: string, draft: boolean) => engine.createSwarm(id, goal, ["a", "b"].map((key) => ({ key, title: key, brief: "b", deps: [], files: [`${id}/${key}`], checks: ["true"] })), draft);
+  const long = "A reader can leave a comment on any part of a report, and the one who wrote the report is told of it";
+  make("one", "Reports take comments.", true), make("two", `${long}.`, true), make("going", "g", false), make("paused", "g", false);
+  engine.pause("paused");
+
+  const [one, two, ...rest] = plans();
+  assert.deepEqual([one.id, one.title, one.why, rest], ["plan:one", "Start the plan “Reports take comments”?", "It has 2 tasks, and none has begun.", []]);
+  assert.ok(two.title.length < 90 && two.title.endsWith("…”?") && two.why.startsWith(`${long}. It has 2 tasks`), two.title);
+  assert.deepEqual(one.choices.map((c) => [c.label, c.recommended === true, c.tool]), [["Read the plan", true, undefined], ["Start it", false, "resume_swarm"], ["Dismiss", false, "dismiss_swarm"]]);
+
+  // Each button settles it, and one that is paused again after its start was read long ago.
+  callTool(tools, "resume_swarm", one.choices[1].args, "owner");
+  callTool(tools, "dismiss_swarm", two.choices[2].args, "owner");
+  assert.deepEqual(plans(), []);
+  engine.pause("one");
+  assert.deepEqual(plans(), []);
+});

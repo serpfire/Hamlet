@@ -83,3 +83,27 @@ export function swarmWhen(swarm, state) {
   const legs = state.when.legs.map((l) => ({ ...l, mine: l.tasks.filter((t) => t.startsWith(`${swarm}/`)).length })).filter((l) => l.mine > 0);
   return legs.length === 0 ? null : { count: legs.reduce((n, l) => n + l.mine, 0), early: legs[0].early, late: legs.at(-1).late, last: legs.at(-1) };
 }
+
+/** The plans in one line: how much is left in the ones in use, and what has to be done about any. */
+export function planLine(plans) {
+  const levels = plans.filter((p) => p.active).flatMap((p) => p.levels.filter((l) => !/fable/i.test(l.name)).map((l) => Math.min(100, Math.max(0, Math.round(100 - l.used)))));
+  const out = plans.filter((p) => p.signedIn === false).length, ends = plans.some((p) => p.until && new Date(p.until) - Date.now() < 7 * 86400000);
+  return [levels.length > 0 ? `${Math.min(...levels)}% left` : plans.some((p) => p.active) ? "" : "none in use", out > 0 ? `${out} to sign in to` : "", ends ? "a sign-in ends soon" : ""].filter(Boolean).join(", ");
+}
+
+/** Everything under way, each thing in the one stage it is in. What waits for the owner is only there, whatever else is done with it meanwhile. `screens` are those with an open question. */
+export function stages(state, screens) {
+  const byId = new Map(state.tasks.map((t) => [t.id, t])), lives = new Set(state.swarms.filter((w) => w.state === "running").map((w) => w.id));
+  const yours = new Set([...state.needs.map((n) => n.task), ...screens.map((x) => x.task)].filter(Boolean)), rest = state.tasks.filter((t) => !yours.has(t.id));
+  const places = state.when.legs.map((l, i) => ({ ...l, name: turnName(i, state), tasks: l.tasks.filter((t) => !yours.has(t)) })).filter((l) => l.tasks.length > 0), placed = new Set(places.flatMap((l) => l.tasks));
+  const held = onTheWay(state).filter((c) => !yours.has(c.task) && !placed.has(c.task) && !["fixing", "checking", "reviewing", "waiting", "open", "blocked", "failed"].includes(c.show));
+  const next = state.next.filter((n) => byId.has(n.task) && !yours.has(n.task)), ready = new Set(next.map((n) => n.task));
+  const after = rest.filter((t) => t.state === "open" && lives.has(t.swarm) && !ready.has(t.id));
+  const land = new Set([...placed, ...held.map((c) => c.task)]);
+  return {
+    yours: { needs: state.needs, screens: screens.filter((x) => !state.needs.some((n) => n.task === x.task)) },
+    next, after,
+    build: rest.filter((t) => ["running", "waiting", "failed"].includes(t.state) && !land.has(t.id)), test: rest.filter((t) => t.state === "checking" && !land.has(t.id)),
+    land: places, held, landing: land.size,
+  };
+}

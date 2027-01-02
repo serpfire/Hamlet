@@ -1,5 +1,5 @@
 // The drawing board: Excalidraw, bundled once and served from here, so the harness's own pages and the comment layer on
-// a preview open the same one. `npm install` runs this file, which makes the bundle.
+// a preview open the same one. `npm install` runs this file, which makes the bundle, and that of Tiptap for the message box (ui/editor.js).
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 
@@ -29,6 +29,11 @@ export async function bundle(): Promise<void> {
     define: { "process.env.NODE_ENV": '"production"', "process.env.IS_PREACT": '"false"' },
     // The board's fonts are served beside it, not packed into its style sheet.
     external: ["*.woff2"],
+  });
+  // Only what the message box uses, so the page loads no more than that.
+  await build({
+    stdin: { contents: `export { Editor } from "@tiptap/core"; export { Fragment, Slice } from "@tiptap/pm/model"; export { Placeholder } from "@tiptap/extensions"; export { StarterKit } from "@tiptap/starter-kit"; export { Bold } from "@tiptap/extension-bold"; export { Italic } from "@tiptap/extension-italic"; export { HardBreak } from "@tiptap/extension-hard-break";`, resolveDir: HERE },
+    outfile: join(OUT, "tiptap.js"), bundle: true, format: "esm", minify: true, target: "es2022", logLevel: "warning",
   });
 }
 

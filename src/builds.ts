@@ -1,6 +1,6 @@
-// Handing a change to Hamlet out to be built. One is built at a time. A build ends at a pull request: merging it, and switching
-// it on, stay with whoever does that today. Where Hamlet is installed as a clone of its own code, it builds there itself, and a
-// build ends at a commit (self-build.ts).
+// Handing a change to Hamlet out to be built. One is built at a time. A build ends at a pull request: merging it, and
+// switching it on, stay with whoever does that today. Where Hamlet is installed as a clone of its own code, it builds there
+// itself, and a build ends at a commit (self-build.ts).
 import { Refused } from "./engine.ts";
 import { BY_TYPE, type Row, type Store } from "./store.ts";
 

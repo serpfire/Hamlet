@@ -95,7 +95,7 @@ nav a[aria-current] { background: var(--raise); color: var(--bright); font-weigh
 .count { box-sizing: border-box; display: grid; place-content: center; flex: none; min-width: 26px; height: 26px; border-radius: 50%; background: var(--warn); color: var(--on-accent); font-weight: 700; line-height: 1; }
 .count.long { padding: 0 7px; border-radius: 8px; }
 .live { display: flex; align-items: center; gap: 8px; color: var(--mute); }
-.live::before { content: ""; width: 10px; height: 10px; border-radius: 99px; background: var(--good); }
+.live::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 99px; background: var(--good); }
 .live.off { color: var(--bad); font-weight: 700; }
 .live.off::before { background: var(--bad); }
 main { display: grid; gap: 36px; max-width: 1800px; margin: auto; padding: 28px clamp(16px, 3vw, 36px) 80px; }
@@ -107,7 +107,37 @@ main { display: grid; gap: 36px; max-width: 1800px; margin: auto; padding: 28px 
 .well { --title: 18px; }
 .well h2 { font-size: var(--title); font-weight: 650; letter-spacing: 0; color: var(--mute); }
 .well h2 a { color: inherit; }
-.well .status { margin-top: -8px; color: var(--mute); }
+/* A part that is told in one line: what it is, the one thing to know of it, and a press for the rest. */
+.well.system { gap: 8px; }
+.well.system > section { gap: 8px; }
+.well.system > section + section { border-top: 1px solid var(--rule); padding-top: 8px; }
+.well.system .fold > summary { min-height: 48px; }
+.well.system .fold > summary > h2 { flex: none; color: var(--ink); }
+.well.system .fold > summary > .mute { margin-inline-start: auto; padding-inline-start: 14px; font-size: 16px; font-weight: 450; line-height: 1.4; text-align: end; }
+.well.system .fold > :not(summary) { margin-bottom: 16px; }
+.well.system .fold > p { font-size: 16px; }
+/* How many are in each stage of the queue, and a press for what is in it. */
+.stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.stages button { display: grid; gap: 2px; align-content: start; justify-items: center; min-height: 72px; padding: 8px 2px; background: var(--deep); color: var(--mute); font-size: 16px; font-weight: 450; line-height: 1.2; text-align: center; overflow-wrap: normal; }
+.stages button strong { font: 700 22px/1.25 var(--head); color: var(--bright); }
+.stages button.warn strong { color: var(--warn); }
+.stages button:hover, .stages button[aria-pressed="true"] { background: var(--raise); color: var(--bright); }
+.well .lines > .with { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lines > .with > :first-child { flex: 1; min-width: 0; }
+.lines > .with > :not(:first-child) { flex: none; min-height: 40px; padding: 4px 12px; font-size: 16px; }
+.lines > .with span { display: block; }
+.more { display: grid; gap: 8px; }
+/* Ways to begin a talk, above the box they write in. */
+.starts { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; max-width: 940px; margin: 12px auto 0; }
+.starts button { min-height: 40px; padding: 4px 14px; border-radius: 99px; background: var(--panel); font-size: 16px; font-weight: 500; }
+.starts button:hover, .starts button[aria-pressed="true"] { background: var(--raise); color: var(--bright); }
+.more > details > summary { font-weight: 550; color: var(--mute); }
+.well .lines > .swarm { justify-items: stretch; gap: 6px; }
+.night { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.night > .status { flex: 1 1 210px; }
+.night button { padding-inline: 12px; background: var(--panel); color: var(--mute); font-size: 16px; }
+.night button:hover { background: var(--raise); color: var(--bright); }
+.well .status { color: var(--mute); }
 .well h1.calm { font-size: 22px; font-weight: 600; color: var(--mute); }
 .well :is(.lines, .shipped, .plan, .plans-brief) .mute, .well .head > .mute, .well .head > a { font-size: 16px; }
 .well .tag { font-size: 16px; }
@@ -152,17 +182,32 @@ section { display: grid; gap: 18px; align-content: start; }
 .card.ask { border-color: var(--warn); }
 .card.need { border-color: var(--warn); }
 .card > .composer { justify-self: stretch; margin-top: 4px; }
-.card > .composer > textarea { min-height: 64px; }
+.card > .composer > .words { min-height: 64px; }
 .choices button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card.need h2 { font-size: 21px; line-height: 1.4; color: var(--bright); }
 .card.news { border-color: var(--accent); }
 .card.news.ask { border-color: var(--warn); }
 .card.news h2 { font-size: 21px; line-height: 1.4; color: var(--bright); }
 .card.news h3 { font-size: 17px; line-height: 1.4; color: var(--bright); }
-.card.news > .first { display: grid; gap: 6px; padding: 14px 16px; border-inline-start: 4px solid var(--warn); border-radius: 10px; background: var(--raise); }
-.card.news > ol { display: grid; gap: 14px; padding-inline-start: 1.4em; list-style: decimal; }
-.card.news > ol > li > * + * { margin-top: 10px; }
+.card.news .first { display: grid; gap: 6px; padding: 14px 16px; border-inline-start: 4px solid var(--warn); border-radius: 10px; background: var(--raise); }
+.card.news .in > ol { display: grid; gap: 14px; padding-inline-start: 1.4em; list-style: decimal; }
+.card.news .in > ol > li > * + * { margin-top: 10px; }
 .card.news .command { background: var(--deep); font-size: 16px; }
+/* A card that folds: its title is the press. The eye stands at its top right, folded or not. */
+.card:is(.need, .news, .screen) { gap: 0; }
+.card.screen { gap: 12px; }
+.card.seen { position: relative; }
+.card.seen > .eye { position: absolute; inset: 10px 12px auto auto; }
+.card.seen > h3 { padding-inline-end: 62px; }
+.card.need.seen > details > summary { padding-inline-end: 82px; }
+.card.need:not(:has(> details[open])) { border-color: transparent; }
+:is(.need, .news) > details > summary { align-items: baseline; margin: -12px -20px; padding: 12px 20px; }
+:is(.need, .news) > details[open] > summary { margin-bottom: 0; }
+.card.need > details:not([open]) h2 { font-size: 18px; font-weight: 600; }
+.card > details > .in { display: grid; gap: 14px; }
+.composer.quiet:not(:has(> ul)):has(> .words > .is-editor-empty:only-child) > :is(.row, .format) { display: none; }
+.card .composer.quiet:not(:has(> ul)):has(> .words > .is-editor-empty:only-child) > .words { min-height: 48px; padding-block: 10px; }
+.need .in > details > summary, .screen > details > summary { font-weight: 550; font-size: 16px; color: var(--mute); }
 .choices { display: grid; gap: 14px; }
 .choices > li { display: grid; gap: 6px; justify-items: start; }
 .choices button { text-align: start; }
@@ -335,7 +380,7 @@ body:has(dialog[open]:not(.beside)) { overflow: hidden; }
 .log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 0; }
 .log > div { max-width: 940px; margin-inline: auto; }
 .well.chat > .composer { width: 100%; max-width: 940px; margin: 12px auto 18px; }
-.well.chat textarea { min-height: clamp(76px, calc(15vh - 48px), 150px); max-height: 50vh; }
+.well.chat .words { min-height: clamp(76px, calc(15vh - 48px), 150px); max-height: 50vh; }
 .working { margin-top: 18px; color: var(--accent); font-weight: 700; }
 .working p { margin: 0; }
 .working .mute { margin-top: 6px; font-weight: 400; }
@@ -346,10 +391,28 @@ body:has(dialog[open]:not(.beside)) { overflow: hidden; }
 .steps > .now > p, .steps > .now summary { color: var(--bright); font-weight: 700; }
 .steps details ul { padding: 0 0 10px 26px; color: var(--mute); font-weight: 400; }
 .composer { display: grid; border: 1px solid var(--line); border-radius: 14px; background: var(--deep); }
-.composer:has(> textarea:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer:has(> .words:focus) { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The box is the field: what is written, what goes with it and what sends it are one thing. */
-.composer > textarea { min-height: 0; padding: 14px 16px 6px; border: 0; border-radius: 14px; outline: 0; background: none; resize: none; }
+.composer > .words { min-width: 0; min-height: 0; max-height: 50vh; padding: 8px 16px 6px; border-radius: 14px; outline: 0; overflow-y: auto; overflow-wrap: anywhere; white-space: break-spaces; font-variant-ligatures: none; }
+.words > * + :is(ul, ol, pre, blockquote), .words > :is(ul, ol, pre, blockquote) + * { margin-top: 8px; }
+.words p { margin: 0; max-width: none; }
+.words ul { padding-inline-start: 1.4em; list-style: disc; } .words ol { padding-inline-start: 1.6em; list-style: decimal; }
+.words blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--line); }
+.words pre { margin-bottom: 0; white-space: pre-wrap; }
+.words a { text-decoration: underline; }
+.composer > .format { display: flex; min-width: 0; gap: 2px; padding: 6px 8px 0; }
+/* They stay on one line, and give way a little where a box is narrow. */
+.format > button { flex: 0 1 40px; min-width: 24px; display: grid; place-content: center; min-height: 38px; padding: 0; background: none; color: var(--mute); }
+.format > button:hover { background: var(--hover); color: var(--bright); }
+.format > button[aria-pressed="true"] { background: var(--press); color: var(--bright); }
+.format svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (pointer: coarse) { .format > button { flex-basis: 44px; min-height: 44px; } }
+/* The hint, while nothing is written. */
+.words > .is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--mute); pointer-events: none; }
 .composer > .row { gap: 4px; padding: 0 8px 8px; }
+/* What sends a message, told once, above the words. */
+.composer > .news { display: flex; align-items: center; gap: 12px; order: -2; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); border-radius: 13px 13px 0 0; background: var(--raise); }
+.composer > .news > p { flex: 1; margin: 0; }
 .composer > ul.row { order: -1; padding: 8px 8px 0; }
 .composer > .row > button { min-height: 38px; padding: 0 12px; background: none; color: var(--mute); }
 .composer > .row > button:hover { background: var(--hover); color: var(--bright); }
@@ -367,14 +430,16 @@ body:has(dialog[open]:not(.beside)) { overflow: hidden; }
 .chip { display: inline-flex; align-items: center; gap: 10px; margin: 4px 6px 4px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); color: var(--ink); vertical-align: top; }
 .chip img { display: block; max-width: min(320px, 70vw); max-height: 200px; border-radius: 4px; }
 .composer .chip img { max-height: 56px; }
-.pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(430px, calc(100vw - 24px)); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 30px var(--shade); }
+.pop { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(720px, calc(100vw - 24px)); padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 30px var(--shade); }
 /* A browser gives every popover height: fit-content, which Safari takes for a grid as all the room there is up to max-height. */
-.pop:has(.composer) { width: 430px; height: auto; max-height: calc(100dvh - 24px); padding-top: 0; overflow-y: auto; display: grid; gap: 12px; }
+.pop:has(.composer) { width: 720px; height: auto; max-height: calc(100dvh - 24px); padding-top: 0; overflow-y: auto; display: grid; gap: 12px; }
 .pop > .head { position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; margin: 0 -12px; padding: 8px 12px 4px; background: var(--panel); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .pop > .head > .mute { flex: 1; } .pop.moving > .head, .pop.moving .move { cursor: grabbing; }
 .pop .move { display: grid; place-content: center; padding: 0 10px; background: none; cursor: grab; } .move svg { width: 20px; height: 12px; fill: none; stroke: var(--mute); stroke-width: 3; stroke-linecap: round; }
 .pop:not(:popover-open) { display: none; }
-.pop blockquote { margin: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); max-height: 140px; overflow-y: auto; }
+.pop blockquote { margin: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); max-height: clamp(100px, 26dvh, 240px); overflow-y: auto; }
+/* Room to write in, less in a low window, so the words it is about stay in sight. A phone's keyboard needs that room. */
+@media (min-width: 701px) { .pop .composer > .words { min-height: clamp(84px, 17dvh, 200px); } }
 
 .thumb { min-width: 44px; padding-inline: 10px; font-size: 20px; }
 .emoji { display: flex; gap: 8px; margin-top: 8px; font-size: 20px; }
@@ -480,26 +545,30 @@ ul.chat { display: grid; gap: 28px; }
 /* Between that and a wide window all screens stay in one row: what is said elsewhere gives way, then the space between them. */
 @media (min-width: 1100px) and (max-width: 1439.9px) {
   .top { gap: 4px 14px; }
-  .top > .mute, .search kbd { display: none; }
+  .top .mute, .search kbd { display: none; }
   .search { min-width: 0; }
   nav a { padding: 0 clamp(6px, calc(6px + (100vw - 1100px) * 0.04), 12px); }
 }
 /* With the Guide page there is one more, so there it gives way sooner. */
 @media (min-width: 1100px) and (max-width: 1559.9px) {
   .guided .top { gap: 4px clamp(6px, calc(6px + (100vw - 1100px) * 0.05), 14px); }
-  .guided .top > .mute, .guided .search kbd { display: none; }
+  .guided .top .mute, .guided .search kbd { display: none; }
   .guided .search { min-width: 0; }
   .guided .top nav { gap: clamp(0px, calc((100vw - 1100px) * 0.02), 2px); }
   .guided .top nav a { padding: 0 clamp(3px, calc(3px + (100vw - 1100px) * 0.027), 12px); }
 }
-/* What is wrong with the connection is a long line, so it goes under the row instead of taking the screens' place. */
+/* What is wrong with the connection is a long line, so it goes under the search instead of taking the screens' place. */
 .top { flex-wrap: wrap; }
-.top nav { flex: 0 1 auto; }
-.live.off { order: 4; flex-basis: 100%; }
+.top nav { flex: 0 1 auto; justify-content: safe center; }
+/* Both sides take the same room, so the screens stand in the middle of the window whatever is beside them. */
+.top .side { flex: 1 1 0; display: flex; flex-wrap: wrap; align-items: center; gap: inherit; }
+.live.off { order: 4; flex-basis: 100%; justify-content: flex-end; }
 /* The width where columns.js stops drawing columns: one part at a time, picked at the bottom. */
 @media (max-width: 1099.9px) {
   .top { flex-wrap: wrap; padding-bottom: 4px; }
   .top nav { order: 3; width: 100%; }
+  .top .side { display: contents; }
+  .live.off { justify-content: flex-start; }
   .columns { grid-template-columns: minmax(0, 1fr); }
   .column.off { display: none; }
   .parts { display: flex; border-top: 1px solid var(--line); padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); }
@@ -510,6 +579,7 @@ ul.chat { display: grid; gap: 28px; }
   .top nav { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-inline-end: 24px; }
   nav a { padding: 0 9px; }
 }
+@media (min-width: 700px) and (max-width: 899.9px) { .top nav { padding-inline-start: 24px; } }
 @media (max-width: 700px) {
   .composer > .row { gap: 0; }
   .composer > .row > button { padding-inline: 8px; font-size: 17px; }
@@ -766,7 +836,7 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .asking .about { padding-inline-start: 12px; border-inline-start: 3px solid var(--accent); color: var(--bright); overflow-wrap: anywhere; }
 .asking .about span { color: var(--mute); }
 .asking .log { padding: 8px 0; }
-.asking .composer > textarea { min-height: 84px; max-height: 40dvh; }
+.asking .composer > .words { min-height: 84px; max-height: 40dvh; }
 @media (min-width: 1100px) {
   .with-asking.open { display: grid; grid-template-columns: minmax(0, 1fr) clamp(400px, 32vw, 520px); gap: 48px; }
   /* Below the bar of screens and the page's own edge, so the box to write in is in sight before anything is scrolled. */
@@ -884,7 +954,7 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .board-card .board-card .b-name, .board-card .board-card .b-line > strong { font-size: 18px; }
 .b-squares { display: block; width: 100%; max-width: 340px; fill: var(--square); }
 .b-squares .b-waits { fill: none; stroke: var(--square); stroke-width: 2; }
-.b-squares.b-good { fill: var(--good); }
+.b-squares.b-good { fill: var(--good); } .b-squares.b-now { fill: var(--accent); } .b-squares.b-lands { fill: var(--landed); }
 .b-squares.b-aside { fill: var(--mute); }
 .b-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .b-do button { min-height: 38px; padding: 4px 12px; border-radius: 8px; }
@@ -956,8 +1026,9 @@ button.danger:disabled, button.danger:disabled:hover { background: var(--raise);
 .w-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
 .w-head > .row { margin-inline-start: auto; }
 .w-views { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--deep); }
-.w-views > a { min-height: 44px; display: flex; align-items: center; padding: 0 18px; border-radius: 10px; color: var(--mute); text-decoration: none; font-weight: 600; }
-.w-views > a:hover { color: var(--bright); } .w-views > a[aria-current] { background: var(--raise); color: var(--bright); }
+.w-views > :is(a, button) { min-height: 44px; display: flex; align-items: center; padding: 0 18px; border-radius: 10px; color: var(--mute); text-decoration: none; font-weight: 600; }
+.w-views > :is(a, button):hover { color: var(--bright); } .w-views > button { border: 0; background: none; } .w-views > :is(a[aria-current], button[aria-pressed="true"]) { background: var(--raise); color: var(--bright); }
+.w-by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-inline-start: auto; color: var(--mute); } .w-by + .row { margin-inline-start: 0; }
 .w-room { display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--ink); text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
 .w-page { display: grid; gap: 22px; } .w-page > .back { display: flex; align-items: center; min-height: 44px; }
 main:has(> .w-head) { gap: 20px; }
@@ -1007,8 +1078,13 @@ p > .b-touches { margin-top: 8px; }
 .popup .put select { max-width: 340px; }
 
 /* The settings: what each is at the left, and the one thing to press at the right. */
-.settings { display: grid; gap: 36px; width: 100%; max-width: 900px; margin-inline: auto; }
-.settings > section { scroll-margin-top: 20px; }
+/* A column and no grid, in which the links could not stay in sight past their own row. */
+.settings { display: flex; flex-direction: column; gap: 36px; width: 100%; max-width: 900px; margin-inline: auto; }
+.settings > :is(section, details) { scroll-margin-top: 76px; }
+.settings > :is(section, details):focus { outline: none; }
+.jumps { position: sticky; top: 0; z-index: 2; flex: none; margin-block: -16px; padding-block: 6px; background: var(--bg); border-bottom: 1px solid var(--rule); scrollbar-width: none; }
+/* It fades where more of the row follows. A mask would let the page under it show through. */
+.jumps::after { content: ""; position: sticky; inset-inline-end: 0; flex: none; width: 36px; margin-inline-start: auto; background: linear-gradient(to right, transparent, var(--bg)); pointer-events: none; }
 .settings > details > summary { font-size: 22px; font-family: var(--head); }
 .set { list-style: none; }
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 32px; padding: 14px 0; border-top: 1px solid var(--rule); }

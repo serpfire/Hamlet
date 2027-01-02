@@ -82,3 +82,18 @@ test("while the tracked work waits for a choice nothing is told, and the count b
   waits = false;
   assert.deepEqual([after(1), after(4), after(1)], [0, 0, 1]);
 });
+
+test("where code sees that there is nothing to start nobody is woken, and it is looked at again every five minutes", async () => {
+  const { engine, store } = setUp(), told: string[] = [];
+  let now = 1_000_000, work = false, looks = 0;
+  store.now = () => now;
+  const after = async (minutes: number): Promise<number[]> => {
+    (now += minutes * MINUTE), fill(engine, async (text) => ((looks += 1), work ? void told.push(text) : false));
+    await new Promise((r) => setTimeout(r, 5));
+    return [looks, told.length];
+  };
+  assert.deepEqual([await after(0), await after(5), await after(4), await after(1)], [[0, 0], [1, 0], [1, 0], [2, 0]]);
+  assert.equal(store.all("select 1 from events where type = 'spare.told'").length, 0);
+  work = true;
+  assert.deepEqual([await after(5), await after(29), await after(1)], [[3, 1], [3, 1], [4, 2]], "work that came in is told within five minutes, and then less often as before");
+});

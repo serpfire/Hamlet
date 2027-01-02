@@ -111,6 +111,21 @@ const ejected = (c: Row): Need => ({
   otherwise: "It stays out. Everything else goes on.",
 });
 
+/** A plan that was made to be read first: nothing of it has begun, and nobody paused it since. One that someone paused is no question. */
+function draft(engine: Engine, w: Row): Need {
+  const n = engine.store.one("select count(*) n from tasks where swarm = ? and state != 'dropped'", w.id)!.n, goal = w.goal.replace(/\s+/g, " ").trim().replace(/[.]$/, "");
+  const short = goal.length <= 60 ? goal : `${goal.slice(0, goal.lastIndexOf(" ", 60))}…`;
+  return {
+    id: `plan:${w.id}`, title: `Start the plan “${short}”?`, why: `${short === goal ? "" : `${goal}. `}It has ${some(n, "task", "tasks")}, and none has begun.`,
+    choices: [
+      { label: "Read the plan", does: "Shows what is built side by side and what waits. You can start it there.", recommended: true, open: { kind: "page", id: `work/swarms/${w.id}` } },
+      { label: "Start it", does: "Agents begin with it.", tool: "resume_swarm", args: { swarm: w.id } },
+      { label: "Dismiss", does: "It goes off your list. Nothing of it is built, and the plan is kept.", tool: "dismiss_swarm", args: { swarm: w.id } },
+    ],
+    otherwise: "Nothing of it starts. Everything else goes on.",
+  };
+}
+
 export function needs(engine: Engine, queue: Queue, sources?: Sources): Need[] {
   const { store } = engine, stop = queue.stop, broken = queue.broken, red = redOnMain(store);
   return [
@@ -144,6 +159,8 @@ export function needs(engine: Engine, queue: Queue, sources?: Sources): Need[] {
     ...store.all(`select t.id, t.title, t.attempt, a.note from tasks t cross join attempts a on a.task = t.id and a.n = t.attempt where t.state = 'failed' and t.state not in ('done', 'dropped') and t.attempt >= 0 and not exists (select 1 from effects where kind = 'chat' and ${LEFT}) and not exists (select 1 from wakes w where w.task = t.id) and not exists (select 1 from requests r where r.task = t.id and r.closed is null) order by t.id`).map((t) => failed(engine, t)),
     ...store.all("select c.*, t.title from cars c join tasks t on t.id = c.task where c.state = 'held' order by c.rowid").filter((c) => !beingSettled(engine, queue, c.task)).map((c) => held(engine, queue, c)),
     ...queue.stuck().map(ejected),
+    ...store.all(`select s.id, s.goal from swarms s where s.state = 'paused' and s.hidden is null and not exists (select 1 from events e where e.ref = s.id and e.type in ('swarm.paused', 'swarm.running'))
+      and exists (select 1 from tasks t where t.swarm = s.id and t.state = 'open') and not exists (select 1 from tasks t where t.swarm = s.id and t.state not in ('open', 'dropped')) order by s.rowid`).map((w) => draft(engine, w)),
     ...store.all("select id, coalesce(proof, note) note from batches where coalesce(proof, note) like 'its slow checks never finished%' order by id desc limit 3").map((b) => ({
       id: `slow:${b.id}`, title: `Batch ${b.id} landed, but its longest tests never finished.`, why: "So nobody knows yet whether it broke something they would have caught.", more: b.note,
       choices: [{ label: "Have them run again", does: "An agent runs them on main and fixes what fails.", recommended: true, say: `Batch ${b.id} landed, but its slow checks never finished. Start a task that runs them on current main and repairs whatever fails.` }],

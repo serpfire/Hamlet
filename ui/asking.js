@@ -53,5 +53,5 @@ export const AskPanel = {
   },
   template: `<aside class="asking" aria-label="Ask Hamlet" :data-on="about.on"><div class="head"><h2>Ask Hamlet</h2><button type="button" @click="asking.shut()">Close</button></div><p class="about"><span>About</span> {{ about.title }}</p>
       <div ref="log" class="log" tabindex="0" role="region" aria-label="Questions and answers"><p v-if="!got" class="empty">Reading…</p><p v-else-if="!lines.length" class="empty">Ask why, what it would change, or what to try. Hamlet is told what this page shows. Its answer comes here, and stands in the chat on Today too.</p><Lines v-else :lines="lines" /><Working v-if="lines.at(-1)?.from === 'owner'" /></div>
-      <Composer v-model="text" label="Your question to Hamlet" hint="Ask a question, or say what to try" enter focus @send="send" /></aside>`,
+      <Composer v-model="text" label="Your question to Hamlet" hint="Ask a question, or say what to try" focus @send="send" /></aside>`,
 };

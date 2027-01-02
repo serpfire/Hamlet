@@ -98,7 +98,7 @@ export const Act = {
 
 /** A list that the owner opens or shuts, and that stays so on this device. `forced` opens it for as long as a search lasts, which is not kept. */
 export const Fold = {
-  props: { name: String, title: String, count: Number, open: Boolean, forced: Boolean },
+  props: { name: String, title: String, count: [Number, String], open: Boolean, forced: Boolean },
   setup(props) {
     const key = `hamlet.open.${props.name}`, kept = localStorage.getItem(key), on = ref(kept === null ? props.open : kept === "1");
     const moved = (e) => {
@@ -108,7 +108,7 @@ export const Fold = {
     };
     return { on, moved };
   },
-  template: `<details class="fold" :open="forced || on" @toggle="moved"><summary>{{ title }}<span v-if="count !== undefined" class="mute">{{ count }}</span></summary><slot /></details>`,
+  template: `<details class="fold" :open="forced || on" @toggle="moved"><summary><slot name="title">{{ title }}</slot><span v-if="count !== undefined" class="mute">{{ count }}</span></summary><slot /></details>`,
 };
 
 export const Decision = {
@@ -199,14 +199,26 @@ export const PlanRow = {
       <p v-if="p.note && !(brief && p.active && ENDED.test(p.note))" class="mute">{{ p.note.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}</p></li>`,
 };
 
-export const Plans = {
-  components: { Act, PlanRow },
+/** The providers that are left out: on the practice site one that nobody signed in to, once another one works, since most people have only one. */
+const unusedOf = (s) => new Set(s.guide?.first && s.plans.some((p) => p.active) ? s.plans.map((p) => p.provider).filter((name) => s.plans.every((p) => p.provider !== name || (p.signedIn === false && !p.active))) : []);
+export const shownPlans = (s) => s.plans.filter((p) => !unusedOf(s).has(p.provider));
+
+/** Why a provider does nothing for now. The first screen says it also while its plans are folded away. */
+export const Resting = {
   props: { brief: Boolean },
   setup(props) {
     const s = inject("hub").state;
-    // On the practice site a provider that nobody signed in to is left out once another one works: most people have only one.
-    const unused = computed(() => new Set(props.brief && s.value.guide?.first && s.value.plans.some((p) => p.active) ? s.value.plans.map((p) => p.provider).filter((name) => s.value.plans.every((p) => p.provider !== name || (p.signedIn === false && !p.active))) : []));
-    return { s, when, PROVIDER, resting: computed(() => Object.entries(s.value.resting).filter(([name]) => !unused.value.has(name))), plans: computed(() => byEmail(s.value.plans.filter((p) => !unused.value.has(p.provider)))), missing: computed(() => s.value.plans.filter((p) => p.signedIn === false).length) };
+    return { when, PROVIDER, resting: computed(() => Object.entries(s.value.resting).filter(([name]) => !props.brief || !unusedOf(s.value).has(name))) };
   },
-  template: `<p v-for="[name, why] in resting" :key="name" class="warn" role="status">{{ PROVIDER[name] ?? name }}: {{ why.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}.</p><ul :class="brief ? 'plans-brief' : 'plan-list'"><PlanRow v-for="p in plans" :key="p.provider + p.name" :p="p" :brief="brief" /></ul>`,
+  template: `<p v-for="[name, why] in resting" :key="name" class="warn" role="status">{{ PROVIDER[name] ?? name }}: {{ why.replace(/\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z/, when) }}.</p>`,
+};
+
+export const Plans = {
+  components: { Act, PlanRow, Resting },
+  props: { brief: Boolean },
+  setup(props) {
+    const s = inject("hub").state;
+    return { s, plans: computed(() => byEmail(props.brief ? shownPlans(s.value) : s.value.plans)), missing: computed(() => s.value.plans.filter((p) => p.signedIn === false).length) };
+  },
+  template: `<Resting v-if="!brief" /><ul :class="brief ? 'plans-brief' : 'plan-list'"><PlanRow v-for="p in plans" :key="p.provider + p.name" :p="p" :brief="brief" /></ul>`,
 };

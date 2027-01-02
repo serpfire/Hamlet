@@ -20,7 +20,7 @@ const app = createApp({ components: { Selection }, template: "<Selection />" });
 
 async function serve(t: TestContext, page: string): Promise<number> {
   const server = createServer((request, response) => {
-    const path = request.url!.split("?")[0], lib = { "/vue.js": "vue/dist/vue.esm-browser.prod.js", "/marked.js": "marked/lib/marked.esm.js" }[path];
+    const path = request.url!.split("?")[0], lib = { "/vue.js": "vue/dist/vue.esm-browser.prod.js", "/marked.js": "marked/lib/marked.esm.js", "/tiptap.js": ".draw/tiptap.js" }[path];
     const file = lib ? join(LIBS, lib) : join(ROOT, "ui", path);
     if (path === "/" || !/\.(js|css)$/.test(path) || !existsSync(file)) return void response.writeHead(200, { "Content-Type": "text/html" }).end(page);
     response.writeHead(200, { "Content-Type": path.endsWith(".css") ? "text/css" : "text/javascript" }).end(readFileSync(file));
@@ -49,30 +49,32 @@ test("the reply popup is whole in sight at every edge, hides no selected words w
     await page.waitForFunction("window.ready");
     for (const id of ["#nw", "#ne", "#sw", "#se"]) {
       await choose(page, id);
-      await pop.locator("textarea").waitFor();
+      await pop.getByRole("textbox").waitFor();
       const at = (await pop.boundingBox())!;
       within(at, width, height, id);
       // Safari stretches a grid that is fit-content, as every popover is unless told otherwise. Chrome only shows which of the two it is.
       assert.equal(await pop.evaluate((el) => String((el as HTMLElement).computedStyleMap().get("height"))), "auto");
       assert.ok(apart(at, (await page.locator(id).boundingBox())!), `${id} is hidden at ${width} by ${height}`);
       // A longer answer makes the popup grow, at the bottom edge too.
-      await pop.locator("textarea").evaluate((box) => { (box as HTMLElement).style.height = "300px"; });
+      await pop.getByRole("textbox").evaluate((box) => { (box as HTMLElement).style.cssText = "height: 300px; max-height: none"; });
       await page.waitForTimeout(80);
       within((await pop.boundingBox())!, width, height, `${id} grown`);
       await page.keyboard.press("Escape");
     }
     if (width === 1300) {
       await choose(page, "#mid");
+      const room = (await pop.getByRole("textbox").boundingBox())!;
+      assert.ok((await pop.boundingBox())!.width >= 700 && room.height >= 140, `room to write in: ${JSON.stringify(room)}`);
       await page.keyboard.type("half a reply");
       const was = (await pop.boundingBox())!;
       await page.mouse.move(was.x + 120, was.y + 20);
       await page.mouse.down();
-      await page.mouse.move(was.x + 220, was.y - 130, { steps: 5 });
+      await page.mouse.move(was.x + 20, was.y - 130, { steps: 5 });
       await page.mouse.up();
       const now = (await pop.boundingBox())!;
-      assert.deepEqual([Math.round(now.x - was.x), Math.round(now.y - was.y)], [100, -150]);
+      assert.deepEqual([Math.round(now.x - was.x), Math.round(now.y - was.y)], [-100, -150]);
       await page.keyboard.type(", and the rest");
-      assert.equal(await pop.locator("textarea").inputValue(), "half a reply, and the rest", "dragging leaves the cursor in the box");
+      assert.equal(await pop.getByRole("textbox").innerText(), "half a reply, and the rest", "dragging leaves the cursor in the box");
       await page.mouse.move(now.x + 120, now.y + 20);
       await page.mouse.down();
       await page.mouse.move(5000, 5000, { steps: 5 });
@@ -84,7 +86,7 @@ test("the reply popup is whole in sight at every edge, hides no selected words w
       assert.equal(Math.round((await pop.boundingBox())!.x - low.x), -24);
 
       // Words in the popup are selected, not dragged, also when the pointer is let go outside it.
-      await pop.locator("textarea").fill("");
+      await pop.getByRole("textbox").fill("");
       const quote = (await pop.locator("blockquote").boundingBox())!, before = (await pop.boundingBox())!;
       await page.mouse.move(quote.x + 16, quote.y + quote.height / 2);
       await page.mouse.down();
@@ -118,7 +120,7 @@ test("a comment's circle sits beside its spot, leaves the thing a question is ab
       await page.getByRole("button", { name: "Comment", exact: true }).click();
       for (const [x, y] of [[350, 215], [400, 350], [410, 355]]) {
         await page.mouse.click(x, y);
-        await page.keyboard.type("Look here\n");
+        await page.keyboard.type("Look here"), await page.keyboard.press("Control+Enter");
         await page.getByRole("dialog", { name: "New comment" }).waitFor({ state: "detached" });
       }
       await page.getByRole("button", { name: "Stop commenting" }).click();

@@ -13,7 +13,7 @@ import type { Drawn, Front, Looks, Seen } from "./look.ts";
 import { ON_SCREEN } from "./owners-words.ts";
 import { answered, leaves, show, tourOf } from "./tour.ts";
 
-const LAYER = ["comments.js", "copy.js", "loading.js", "place.js", "spot.js", "tour.js"], UI = join(import.meta.dirname, "..", "ui");
+const LAYER = ["comments.js", "copy.js", "keys.js", "loading.js", "place.js", "spot.js", "tour.js"], UI = join(import.meta.dirname, "..", "ui");
 const TAG = '<script type="module" src="/__harness/comments.js"></script>';
 const OURS = "/__harness/";
 /** How long a browser waits on a white tab before it is given a page that says what it waits for: for the dev server to be up, and for it to answer. */

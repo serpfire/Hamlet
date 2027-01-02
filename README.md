@@ -59,7 +59,7 @@ The pictures here and in the guide show the real app on a made-up bakery site. I
 
 **Today** has what needs you on the left, the chat in the middle, and what is going on at the right:
 
-![Hamlet at work on a small bakery site: a screen to look at on the left, the chat in the middle, and the agent at work on the right](docs/images/today-building.png)
+![Hamlet at work on a small bakery site: a question on the left, the chat in the middle, and the queue on the right](docs/images/today-building.png)
 
 | | |
 |---|---|

@@ -54,6 +54,25 @@ test("each open item counts by where its work stands, and an epic by what is in 
   assert.deepEqual([ids(oven.open), ids(oven.done)], [["bd-6", "bd-7", "bd-5"], ["bd-9"]], "what went live is shown for as long as it counts as lately");
 });
 
+test("all work is counted once more by the outermost epic that it is in, also what is closed, and the rest can be opened too", async () => {
+  const at = (days: number): string => new Date(NOW - days * DAY).toISOString(), landed = (days: number): object => ({ status: "closed", close_reason: "Landed", closed_at: at(days) });
+  const { map, engine, store, task, beads } = mapped([
+    { id: "bd-1", title: "Epic · A new basket", issue_type: "epic" }, { id: "bd-2", title: "Its handle", issue_type: "epic", parent: "bd-1" }, { id: "bd-3", title: "Bend it", parent: "bd-2", on: ["bd-8"] }, { id: "bd-4", title: "Its colour", parent: "bd-1", status: "deferred" },
+    { id: "bd-5", title: "Its lid", issue_type: "epic", parent: "bd-1", ...landed(30) }, { id: "bd-6", title: "Hinges", parent: "bd-5", ...landed(30) }, { id: "bd-7", title: "Its feet", parent: "bd-1", ...landed(2) },
+    { id: "bd-8", title: "Paint the wall" }, { id: "bd-9", title: "Sweep", ...landed(3) }, { id: "bd-10", title: "An old epic", issue_type: "epic", ...landed(90) }, { id: "bd-11", title: "Long done", parent: "bd-10", ...landed(90) },
+  ] as never);
+  engine.createSwarm("s", "g", [task("a", "bd-3"), task("b", "bd-8"), task("c", "bd-7")] as never);
+  store.run("update tasks set state = 'running' where id = 's/a'"), store.run("update tasks set state = 'done' where id = 's/c'"), store.run("insert or replace into cars (task, sha, state) values ('s/c', 'a', 'landed')"), store.event("car.live", "s/c", {});
+  const view = await map.view(), pick = (c: any): object => [c.at, c.name, c.going, c.ready, c.waits, c.aside, c.done, c.lately];
+  assert.deepEqual(view.epics.map(pick), [["epic:bd-1", "A new basket", 1, 0, 0, 1, 2, 1]], "what is in a closed epic inside counts too, and an epic that is long over is not shown");
+  assert.deepEqual(pick(view.apart), ["epic:", "In no epic", 0, 1, 0, 0, 1, 1]);
+  assert.deepEqual([view.live.map((l) => [l.task, l.epic]), view.landed], [[["s/a", "bd-1"], ["s/b", null]], { "s/c": "bd-1" }]);
+  const sum = (all: readonly any[]): number => all.reduce((n, c) => n + open(c) + c.aside, 0);
+  assert.equal(sum([...view.epics, view.apart]), sum([...view.parts, view.loose]), "both ways hold the same work");
+  const apart = await map.near("epic:");
+  assert.deepEqual([ids(apart.open), ids(apart.done)], [["bd-8"], ["bd-9"]]);
+});
+
 test("work in hand shows in every part it touches, what is held up and built too", async () => {
   const { map, engine, store, task } = mapped(), set = (key: string, state: string, car?: string): void => { store.run("update tasks set state = ? where id = ?", state, `s/${key}`); if (car) store.run("insert or replace into cars (task, sha, state) values (?, 'a', ?)", `s/${key}`, car); };
   engine.createSwarm("s", "g", [task("a", "bd-1", { files: ["src/basket/store.ts", "src/invoice/pdf.ts"] }), task("b", "bd-3", { files: ["src/oven/probe.ts"] }), task("c", "bd-6", { files: ["src/search/filter.ts"] }), task("d", undefined, { title: "GOAL. Tidy the oven's code", deps: ["b"], files: ["src/oven/probe.ts"] }), task("e", "bd-5", { deps: ["a"], files: ["src/invoice/pdf.ts"] })]);

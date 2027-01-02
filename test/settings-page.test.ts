@@ -34,6 +34,27 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   assert.deepEqual((await page.locator(".settings h2:visible").allInnerTexts()).filter((h) => h !== "What Hamlet may do by itself"), ["New work starts by itself", "Logins", "Theme", "Last changes"]);
   assert.deepEqual([await page.getByRole("button", { name: "Add a Claude plan" }).count(), await page.locator(".settings details").count(), await agents().isVisible()], [0, 1, false]);
 
+  // The links stay at the top, each goes to its part, and the one being read is marked, also where the end of the page comes first.
+  const jumps = page.getByRole("navigation", { name: "Parts of Settings" }), jump = (name: string) => jumps.getByRole("link", { name, exact: true }), marked = (name: string) => jumps.locator("[aria-current]", { hasText: name }).waitFor();
+  assert.deepEqual((await jumps.getByRole("link").allInnerTexts()).filter((n) => n !== "Permissions"), ["New work", "Logins", "Theme", "Last changes", "More"]);
+  await page.setViewportSize({ width: 1360, height: 400 });
+  for (const [name, part] of [["Theme", "theme"], ["Logins", "logins"], ["Last changes", "changes"], ["New work", "new-work"], ["More", "more"], ["Theme", "theme"]] as const) {
+    await jump(name).click(), await marked(name);
+    const [row, at] = await Promise.all([jumps.boundingBox(), page.locator(`#settings-${part}`).boundingBox()]);
+    assert.ok(Math.abs(row!.y) < 1, `the links are at the top after ${name}`), assert.ok(at!.y >= row!.y + row!.height && at!.y < 400, `${name} is in sight and not under the links`);
+  }
+  assert.equal(await agents().isVisible(), true, "the link to what is folded away opens it");
+  await page.evaluate(() => scrollTo(0, 0)), await marked("New work");
+  await jump("Theme").click(), await marked("Theme");
+  assert.ok(await page.evaluate(() => scrollY > 0), "the link of the address that is there already still goes there");
+  // The screens stand in the middle of the window, and the name at its left.
+  for (const width of [1100, 1360, 1800]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [nav, mark] = await Promise.all([page.locator(".top nav").boundingBox(), page.locator(".top .mark").boundingBox()]);
+    assert.ok(Math.abs(nav!.x + nav!.width / 2 - width / 2) < 1 && mark!.x < 40 && mark!.x + mark!.width <= nav!.x, `${width}: ${JSON.stringify([nav, mark])}`);
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
+
   // A theme works at once and outlasts a reload, one of the owner's own included. One that is gone leaves the first.
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor), navy = await bg();
   writeFileSync(join(dir, "home", "themes.css"), ':root[data-theme="sea-green"] { --bg: rgb(1, 2, 3); }');
@@ -91,7 +112,7 @@ test("The owner pauses new work, sets how Hamlet works and takes it back on the 
   await until(() => calls.includes("build"));
 
   // The last change of a setting goes back with one press, which is a change too.
-  await page.getByText("More", { exact: true }).click();
+  await page.locator("summary", { hasText: "More" }).click();
   await agents().selectOption("1");
   await page.getByRole("button", { name: "Undo: Agents at once" }).click();
   await page.getByText("Agents at once: 1 to 2").waitFor();

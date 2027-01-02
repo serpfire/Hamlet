@@ -36,7 +36,7 @@ async function work(t: TestContext, width: number, answer: (number: string) => {
       items = items.filter((i) => !got.some((g) => g.number === i.id && (g.came as { ok: boolean }).ok));
       return json({ result: got.map((g) => ({ number: g.number, ...(g.came as object) })) });
     }
-    const lib = { "/vue.js": "vue/dist/vue.esm-browser.prod.js", "/marked.js": "marked/lib/marked.esm.js" }[url.pathname], file = lib ? join(LIBS, lib) : join(ROOT, "ui", url.pathname);
+    const lib = { "/vue.js": "vue/dist/vue.esm-browser.prod.js", "/marked.js": "marked/lib/marked.esm.js", "/tiptap.js": ".draw/tiptap.js" }[url.pathname], file = lib ? join(LIBS, lib) : join(ROOT, "ui", url.pathname);
     if (!/\.(js|css)$/.test(url.pathname) || !existsSync(file)) return void response.writeHead(200, { "Content-Type": "text/html" }).end(PAGE);
     response.writeHead(200, { "Content-Type": url.pathname.endsWith(".css") ? "text/css" : "text/javascript" }).end(readFileSync(file));
   });

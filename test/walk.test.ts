@@ -134,19 +134,19 @@ test("someone new is led from signing in to a larger change, can skip it and tak
     if (tool === "use_plan") has = {};
     await r.fulfill({ json: {} });
   });
-  const walk = page.locator(".walk"), title = walk.locator("h2"), box = page.getByRole("textbox", { name: "Message Hamlet" });
+  const walk = page.locator(".walk"), title = walk.locator("h2"), box = page.getByRole("textbox", { name: "Message Hamlet" }), said = async () => (await box.innerText()).trim();
   const show = async (next: object, words: string) => { has = next; await page.reload(); await title.filter({ hasText: words }).waitFor(); };
 
   has = { plans: [{ ...claude, active: false, signedIn: false, at: 1 }] };
   await page.goto(service.url);
   await title.filter({ hasText: "First, sign Claude in" }).waitFor();
-  assert.deepEqual([await walk.locator("code").innerText(), await box.inputValue(), await page.getByRole("heading", { name: "Plans" }).count()], ["claude auth login", "", 0]);
+  assert.deepEqual([await walk.locator("code").innerText(), await said(), await page.getByRole("heading", { name: "Plans" }).count()], ["claude auth login", "", 0]);
   await walk.getByRole("button", { name: "I have signed in" }).click();
   await page.getByText("Claude is not signed in yet.").waitFor();
   signs = true;
   await walk.getByRole("button", { name: "I have signed in" }).click();
   await title.filter({ hasText: "Ask for a change" }).waitFor();
-  assert.deepEqual([done, await box.inputValue()], [["refresh_plans", "refresh_plans", "use_plan"], guide.first]);
+  assert.deepEqual([done, await said()], [["refresh_plans", "refresh_plans", "use_plan"], guide.first]);
 
   // In a narrow window one part shows at a time, and it opens at the one that leads them.
   await page.setViewportSize({ width: 390, height: 800 }), await page.reload();
@@ -160,13 +160,13 @@ test("someone new is led from signing in to a larger change, can skip it and tak
   await walk.getByText("Write what you want changed").waitFor();
   await box.fill("");
   await walk.getByRole("button", { name: "Put an example in the box" }).click();
-  assert.deepEqual([await box.inputValue(), await box.evaluate((e) => e === document.activeElement)], [guide.first, true]);
+  assert.deepEqual([await said(), await box.evaluate((e) => e === document.activeElement)], [guide.first, true]);
 
   // Asking for the plan first keeps what stands in the box.
   await page.locator(".top nav").getByRole("link", { name: "Guide" }).click();
   await page.getByRole("button", { name: "Read the plan before anything is built" }).click();
   await box.waitFor();
-  assert.equal(await box.inputValue(), `Show me the plan first. ${guide.first}`);
+  assert.equal(await said(), `Show me the plan first. ${guide.first}`);
 
   await show({ tasks: [{ ...first, title: "A page" }], screens: [{ ...screen, title: "A page", tour: { about: "", ...screen.tour } }] }, "Look at it while it is built");
   assert.equal(await walk.getByRole("link", { name: "See it and answer" }).getAttribute("href"), `/preview/${first.id}`);
@@ -176,7 +176,7 @@ test("someone new is led from signing in to a larger change, can skip it and tak
   await page.locator("dialog[open]").first().waitFor();
   await page.reload();
   await title.filter({ hasText: "Now something larger" }).waitFor();
-  assert.equal(await box.inputValue(), guide.then);
+  assert.equal(await said(), guide.then);
 
   // Skipped in one tab, it goes from the other too.
   const other = await page.context().newPage();
@@ -204,14 +204,14 @@ test("someone new is led from signing in to a larger change, can skip it and tak
   has = { ...landed, shipped: landed.shipped.map((x) => ({ ...x, title: "A page", at: Date.now(), batch: 1 })), tasks: [{ ...landed.tasks[0], id: "b/quick", swarm: "q" }, ...landed.tasks].map((x) => ({ ...x, title: "A page" })) };
   await page.goto(`${new URL(service.url).origin}/#today`), await page.reload();
   await box.waitFor();
-  assert.deepEqual([await walk.count(), await box.inputValue()], [0, ""]);
+  assert.deepEqual([await walk.count(), await said()], [0, ""]);
   await page.locator(".top nav").getByRole("link", { name: "Guide" }).click();
   await page.getByRole("heading", { name: "One change, step by step" }).waitFor();
   await page.getByRole("button", { name: "Start" }).click();
   await title.filter({ hasText: "Ask for a change" }).waitFor();
-  assert.equal(await box.inputValue(), "");
+  assert.equal(await said(), "");
   await walk.getByRole("button", { name: "Put an example in the box" }).click();
-  assert.equal(await box.inputValue(), guide.first);
+  assert.equal(await said(), guide.first);
 
   // A project of one's own has the page alone, and one that turned it off has neither.
   has = { guide: {} };
@@ -221,5 +221,5 @@ test("someone new is led from signing in to a larger change, can skip it and tak
   has = { guide: null };
   await page.goto(`${new URL(service.url).origin}/#guide`), await page.reload();
   await box.waitFor();
-  assert.deepEqual([await walk.count(), await page.locator(".top nav").getByRole("link", { name: "Guide" }).count(), await box.inputValue()], [0, 0, ""]);
+  assert.deepEqual([await walk.count(), await page.locator(".top nav").getByRole("link", { name: "Guide" }).count(), await said()], [0, 0, ""]);
 });
